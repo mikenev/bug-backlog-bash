@@ -147,4 +147,14 @@ export class XpSystem {
 
     return collectedXp;
   }
+
+  magnetizeAll(): void {
+    for (let i = 0; i < this.activeList.length; i++) {
+      const p = this.activeList[i];
+      if (!p.magnetized) {
+        p.magnetized = true;
+        p.speed = Math.max(p.speed, MAGNET_INITIAL_SPEED * 1.4);
+      }
+    }
+  }
 }

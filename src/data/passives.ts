@@ -21,6 +21,7 @@ export interface PassiveDef {
   name: string;
   description: string;
   perLevelLabel: string;
+  iconKey: string;
   statKey: PassiveStatKey;
   perLevelValue: number;
   maxLevel: number;
@@ -33,6 +34,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Coffee Mug',
     description: 'Boosts Director movement speed.',
     perLevelLabel: '+10% Move Speed',
+    iconKey: 'icon_passive_coffee_mug',
     statKey: 'moveSpeedPct',
     perLevelValue: 0.1,
     maxLevel: 5,
@@ -43,6 +45,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Second Monitor',
     description: 'Expands projectile and aura size.',
     perLevelLabel: '+12% Area',
+    iconKey: 'icon_passive_second_monitor',
     statKey: 'areaPct',
     perLevelValue: 0.12,
     maxLevel: 5,
@@ -53,6 +56,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Noise-Cancelling Headphones',
     description: 'Increases all weapon damage.',
     perLevelLabel: '+10% Damage',
+    iconKey: 'icon_passive_headphones',
     statKey: 'damagePct',
     perLevelValue: 0.1,
     maxLevel: 5,
@@ -63,6 +67,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Test Coverage',
     description: 'Increases XP gained from log lines.',
     perLevelLabel: '+8% XP Gain',
+    iconKey: 'icon_passive_test_coverage',
     statKey: 'xpGainPct',
     perLevelValue: 0.08,
     maxLevel: 5,
@@ -73,6 +78,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Standup Notes',
     description: 'Reduces weapon firing cooldowns.',
     perLevelLabel: '-8% Cooldown',
+    iconKey: 'icon_passive_standup_notes',
     statKey: 'cooldownPct',
     perLevelValue: 0.08,
     maxLevel: 5,
@@ -83,6 +89,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Rubber Duck',
     description: 'Reduces incoming bug contact damage.',
     perLevelLabel: '+1 Armor',
+    iconKey: 'icon_passive_rubber_duck',
     statKey: 'armor',
     perLevelValue: 1,
     maxLevel: 5,
@@ -93,6 +100,7 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     name: 'Energy Drink',
     description: 'Continuously regenerates Director HP.',
     perLevelLabel: '+0.5 HP/s Regen',
+    iconKey: 'icon_passive_energy_drink',
     statKey: 'healthRegen',
     perLevelValue: 0.5,
     maxLevel: 5,

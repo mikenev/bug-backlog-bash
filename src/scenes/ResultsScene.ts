@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import type { WeaponId } from '../data/weapons';
 import { qaHook } from '../systems/QAHook';
 import { saveBestRecords } from '../systems/Storage';
 
@@ -7,6 +8,7 @@ interface ResultsSceneData {
   time: number;
   kills: number;
   level: number;
+  startingWeapon?: WeaponId;
   weapons?: Record<string, number>;
   passives?: Record<string, number>;
 }
@@ -79,7 +81,7 @@ export class ResultsScene extends Phaser.Scene {
       `TIME SURVIVED : ${formatTime(time)}`,
       `BUGS CLOSED   : ${kills}`,
       `LEVEL REACHED : ${level}`,
-      `BUILD VERSION : v0.1.0-m1`,
+      `BUILD VERSION : v0.2.0-m2`,
       `BEST TIME     : ${formatTime(best.bestTime)}`,
       `MOST CLOSED   : ${best.bestKills}`,
     ];
@@ -121,7 +123,10 @@ export class ResultsScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const restart = () => this.scene.start('Game', { startingWeapon: 'code_brackets' });
+    const restart = () =>
+      this.scene.start('Game', {
+        startingWeapon: this.dataPayload.startingWeapon ?? 'code_brackets',
+      });
     const goTitle = () => this.scene.start('Title');
 
     restartBtn.on('pointerdown', restart);

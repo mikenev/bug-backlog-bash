@@ -114,7 +114,7 @@ export class LevelUpScene extends Phaser.Scene {
       bg.on('pointerdown', () => this.pickChoice(idx));
 
       const keyBadge = this.add
-        .text(x - cardW * 0.5 + 16, cardY - cardH * 0.5 + 14, `[${idx + 1}]`, {
+        .text(x - cardW * 0.5 + 14, cardY - cardH * 0.5 + 12, `[${idx + 1}]`, {
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
           fontSize: '14px',
           fontStyle: 'bold',
@@ -122,10 +122,15 @@ export class LevelUpScene extends Phaser.Scene {
         })
         .setOrigin(0, 0);
 
+      if (choice.iconKey) {
+        const icon = this.add.image(x, cardY - 64, choice.iconKey).setScale(1.1);
+        items.push(icon);
+      }
+
       const cardTitle = this.add
-        .text(x, cardY - 46, choice.title, {
+        .text(x, cardY - 30, choice.title, {
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-          fontSize: '17px',
+          fontSize: '16px',
           fontStyle: 'bold',
           color: hexColor,
           align: 'center',
@@ -134,7 +139,7 @@ export class LevelUpScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const cardSub = this.add
-        .text(x, cardY - 12, choice.subtitle, {
+        .text(x, cardY - 2, choice.subtitle, {
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
           fontSize: '12px',
           fontStyle: 'bold',
@@ -143,7 +148,7 @@ export class LevelUpScene extends Phaser.Scene {
         .setOrigin(0.5);
 
       const cardDesc = this.add
-        .text(x, cardY + 34, choice.description, {
+        .text(x, cardY + 42, choice.description, {
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
           fontSize: '12px',
           color: '#b8d7ca',

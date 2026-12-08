@@ -1,12 +1,13 @@
 export type WeaponId = 'code_brackets' | 'palette_swirl' | 'soundwave_pulse';
 
-export interface CodeBracketsLevel {
+export interface WeaponLevelStats {
   damage: number;
   cooldown: number;
   projectiles: number;
   pierce: number;
   speed: number;
   radius: number;
+  knockback?: number;
 }
 
 export interface WeaponDef {
@@ -14,11 +15,11 @@ export interface WeaponDef {
   name: string;
   role: string;
   description: string;
-  implementedInM1: boolean;
+  iconKey: string;
   pairedPassive: string;
   maxLevel: number;
   accentColor: number;
-  levels: CodeBracketsLevel[];
+  levels: WeaponLevelStats[];
 }
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
@@ -27,7 +28,7 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     name: 'Code Brackets',
     role: 'Game Dev Bot',
     description: 'Fires { } projectiles at the nearest bug; pierces at higher levels.',
-    implementedInM1: true,
+    iconKey: 'icon_weapon_code_brackets',
     pairedPassive: 'coffee_mug',
     maxLevel: 5,
     accentColor: 0x56f09f,
@@ -44,16 +45,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     name: 'Palette Swirl',
     role: 'Art Dev',
     description: 'Colored paint orbs orbit the Director and damage bugs on contact.',
-    implementedInM1: false,
+    iconKey: 'icon_weapon_palette_swirl',
     pairedPassive: 'second_monitor',
     maxLevel: 5,
     accentColor: 0xff77c8,
     levels: [
-      { damage: 8, cooldown: 0.5, projectiles: 2, pierce: 99, speed: 180, radius: 70 },
-      { damage: 10, cooldown: 0.5, projectiles: 3, pierce: 99, speed: 190, radius: 80 },
-      { damage: 12, cooldown: 0.5, projectiles: 3, pierce: 99, speed: 200, radius: 90 },
-      { damage: 14, cooldown: 0.5, projectiles: 4, pierce: 99, speed: 210, radius: 100 },
-      { damage: 16, cooldown: 0.5, projectiles: 5, pierce: 99, speed: 220, radius: 110 },
+      { damage: 8, cooldown: 0.5, projectiles: 2, pierce: 99, speed: 2.3, radius: 70 },
+      { damage: 10, cooldown: 0.5, projectiles: 3, pierce: 99, speed: 2.45, radius: 80 },
+      { damage: 12, cooldown: 0.5, projectiles: 3, pierce: 99, speed: 2.6, radius: 90 },
+      { damage: 14, cooldown: 0.5, projectiles: 4, pierce: 99, speed: 2.75, radius: 100 },
+      { damage: 16, cooldown: 0.5, projectiles: 5, pierce: 99, speed: 2.9, radius: 110 },
     ],
   },
   soundwave_pulse: {
@@ -61,16 +62,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     name: 'Soundwave Pulse',
     role: 'Audio Dev',
     description: 'Expanding acoustic ring that damages and knocks back nearby bugs.',
-    implementedInM1: false,
+    iconKey: 'icon_weapon_soundwave_pulse',
     pairedPassive: 'headphones',
     maxLevel: 5,
     accentColor: 0x5cc8ff,
     levels: [
-      { damage: 12, cooldown: 2.5, projectiles: 1, pierce: 99, speed: 40, radius: 120 },
-      { damage: 16, cooldown: 2.25, projectiles: 1, pierce: 99, speed: 52, radius: 145 },
-      { damage: 20, cooldown: 2.0, projectiles: 1, pierce: 99, speed: 65, radius: 170 },
-      { damage: 24, cooldown: 1.8, projectiles: 1, pierce: 99, speed: 78, radius: 195 },
-      { damage: 28, cooldown: 1.6, projectiles: 1, pierce: 99, speed: 90, radius: 220 },
+      { damage: 12, cooldown: 2.5, projectiles: 1, pierce: 99, speed: 0, radius: 120, knockback: 40 },
+      { damage: 16, cooldown: 2.25, projectiles: 1, pierce: 99, speed: 0, radius: 145, knockback: 52 },
+      { damage: 20, cooldown: 2.0, projectiles: 1, pierce: 99, speed: 0, radius: 170, knockback: 65 },
+      { damage: 24, cooldown: 1.8, projectiles: 1, pierce: 99, speed: 0, radius: 195, knockback: 78 },
+      { damage: 28, cooldown: 1.6, projectiles: 1, pierce: 99, speed: 0, radius: 220, knockback: 90 },
     ],
   },
 };

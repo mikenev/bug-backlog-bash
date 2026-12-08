@@ -3,6 +3,7 @@ export type EnemyKind =
   | 'off_by_one'
   | 'race_condition'
   | 'merge_conflict'
+  | 'merge_conflict_half'
   | 'elite_null_pointer';
 
 export interface EnemyDef {
@@ -37,7 +38,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     id: 'off_by_one',
     name: 'Off-by-One',
     tag: '+1',
-    textureKey: 'enemy_null_pointer',
+    textureKey: 'enemy_off_by_one',
     hp: 6,
     speed: 130,
     contactDamage: 5,
@@ -50,7 +51,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     id: 'race_condition',
     name: 'Race Condition',
     tag: 'race',
-    textureKey: 'enemy_null_pointer',
+    textureKey: 'enemy_race_condition',
     hp: 18,
     speed: 90,
     contactDamage: 10,
@@ -63,7 +64,7 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     id: 'merge_conflict',
     name: 'Merge Conflict',
     tag: 'merge',
-    textureKey: 'enemy_null_pointer',
+    textureKey: 'enemy_merge_conflict',
     hp: 30,
     speed: 60,
     contactDamage: 12,
@@ -72,11 +73,24 @@ export const ENEMIES: Record<EnemyKind, EnemyDef> = {
     color: 0x9c6bc4,
     behavior: 'split',
   },
+  merge_conflict_half: {
+    id: 'merge_conflict_half',
+    name: 'Merge Fragment',
+    tag: '<<<',
+    textureKey: 'enemy_merge_conflict_half',
+    hp: 10,
+    speed: 82,
+    contactDamage: 7,
+    xpDrop: 1,
+    radius: 11,
+    color: 0xb084d9,
+    behavior: 'chase',
+  },
   elite_null_pointer: {
     id: 'elite_null_pointer',
     name: 'Elite Null Pointer',
     tag: 'NULL!',
-    textureKey: 'enemy_null_pointer',
+    textureKey: 'enemy_elite_null_pointer',
     hp: 30,
     speed: 75,
     contactDamage: 14,

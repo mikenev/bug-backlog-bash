@@ -1,6 +1,11 @@
-import { MAX_PASSIVES, PLAYER_BASE_STATS, xpForNextLevel } from '../data/player';
+import { MAX_PASSIVES, MAX_WEAPONS, PLAYER_BASE_STATS, xpForNextLevel } from '../data/player';
 import { PASSIVES, PASSIVE_LIST, type PassiveId } from '../data/passives';
-import { WEAPONS, type WeaponId } from '../data/weapons';
+import {
+  COFFEE_BUFF_COOLDOWN_MULT,
+  COFFEE_BUFF_DURATION,
+  COFFEE_BUFF_SPEED_MULT,
+} from '../data/pickups';
+import { MVP_WEAPON_LIST, WEAPONS, type WeaponId } from '../data/weapons';
 
 export interface UpgradeChoice {
   kind: 'weapon' | 'passive' | 'heal';
@@ -9,6 +14,7 @@ export interface UpgradeChoice {
   subtitle: string;
   description: string;
   accentColor: number;
+  iconKey?: string;
   currentLevel: number;
   nextLevel: number;
 }
@@ -23,6 +29,10 @@ export class PlayerState {
   invulnTimer: number;
   kills: number;
   godMode: boolean;
+
+  // Timed effects
+  coffeeBuffTimer = 0;
+  slowTimer = 0;
 
   weapons: Partial<Record<WeaponId, number>>;
   passives: Partial<Record<PassiveId, number>>;
@@ -42,17 +52,20 @@ export class PlayerState {
     this.invulnTimer = 0;
     this.kills = 0;
     this.godMode = false;
-    // In M1, Code Brackets is always the active firing weapon.
-    const activeStart: WeaponId = WEAPONS[startingWeapon].implementedInM1
-      ? startingWeapon
-      : 'code_brackets';
-    this.weapons = { [activeStart]: 1 };
+    this.weapons = { [startingWeapon]: 1 };
     this.passives = {};
   }
 
   get moveSpeed(): number {
     const coffeeLv = this.passives.coffee_mug ?? 0;
-    return PLAYER_BASE_STATS.moveSpeed * (1 + coffeeLv * 0.1 + this.bonusMoveSpeedPct);
+    let speed = PLAYER_BASE_STATS.moveSpeed * (1 + coffeeLv * 0.1 + this.bonusMoveSpeedPct);
+    if (this.coffeeBuffTimer > 0) {
+      speed *= COFFEE_BUFF_SPEED_MULT;
+    }
+    if (this.slowTimer > 0) {
+      speed *= 0.7; // Memory Leak puddle slows player 30%
+    }
+    return speed;
   }
 
   get areaMultiplier(): number {
@@ -67,7 +80,10 @@ export class PlayerState {
 
   get cooldownMultiplier(): number {
     const standupLv = this.passives.standup_notes ?? 0;
-    const raw = PLAYER_BASE_STATS.cooldownMultiplier * (1 - standupLv * 0.08);
+    let raw = PLAYER_BASE_STATS.cooldownMultiplier * (1 - standupLv * 0.08);
+    if (this.coffeeBuffTimer > 0) {
+      raw *= COFFEE_BUFF_COOLDOWN_MULT;
+    }
     return Math.max(PLAYER_BASE_STATS.cooldownFloor, raw);
   }
 
@@ -102,6 +118,27 @@ export class PlayerState {
     return PLAYER_BASE_STATS.critMultiplier;
   }
 
+  applyCoffeeBuff(): void {
+    this.coffeeBuffTimer = COFFEE_BUFF_DURATION;
+  }
+
+  applySlow(duration = 2.0): void {
+    this.slowTimer = Math.max(this.slowTimer, duration);
+  }
+
+  tickTimers(dt: number): void {
+    if (this.invulnTimer > 0) {
+      this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    }
+    if (this.coffeeBuffTimer > 0) {
+      this.coffeeBuffTimer = Math.max(0, this.coffeeBuffTimer - dt);
+    }
+    if (this.slowTimer > 0) {
+      this.slowTimer = Math.max(0, this.slowTimer - dt);
+    }
+    this.regen(dt);
+  }
+
   addXp(rawAmount: number, applyMultiplier = true): number {
     const gained = applyMultiplier ? rawAmount * this.xpGainMultiplier : rawAmount;
     this.xp += gained;
@@ -133,6 +170,39 @@ export class PlayerState {
     }
   }
 
+  applyHotfixChest(): string {
+    const candidates: Array<{ kind: 'weapon'; id: WeaponId } | { kind: 'passive'; id: PassiveId }> = [];
+
+    for (const wid of Object.keys(this.weapons) as WeaponId[]) {
+      const lv = this.weapons[wid] ?? 0;
+      if (lv > 0 && lv < WEAPONS[wid].maxLevel) {
+        candidates.push({ kind: 'weapon', id: wid });
+      }
+    }
+    for (const pid of Object.keys(this.passives) as PassiveId[]) {
+      const lv = this.passives[pid] ?? 0;
+      if (lv > 0 && lv < PASSIVES[pid].maxLevel) {
+        candidates.push({ kind: 'passive', id: pid });
+      }
+    }
+
+    if (candidates.length === 0) {
+      this.hp = Math.min(this.maxHp, this.hp + 30);
+      return 'HOTFIX CHEST: Restored 30 HP';
+    }
+
+    const pick = candidates[Math.floor(Math.random() * candidates.length)];
+    if (pick.kind === 'weapon') {
+      const nextLv = (this.weapons[pick.id] ?? 0) + 1;
+      this.weapons[pick.id] = nextLv;
+      return `HOTFIX CHEST: ${WEAPONS[pick.id].name} -> Lv ${nextLv}`;
+    } else {
+      const nextLv = (this.passives[pick.id] ?? 0) + 1;
+      this.passives[pick.id] = nextLv;
+      return `HOTFIX CHEST: ${PASSIVES[pick.id].name} -> Lv ${nextLv}`;
+    }
+  }
+
   applyChoice(choice: UpgradeChoice): void {
     if (choice.kind === 'weapon') {
       const wid = choice.id as WeaponId;
@@ -157,26 +227,46 @@ export class PlayerState {
     }
   }
 
+  private formatWeaponNextDesc(wid: WeaponId, nextLv: number): string {
+    const stats = WEAPONS[wid].levels[nextLv - 1];
+    if (wid === 'code_brackets') {
+      return `DMG ${stats.damage} | CD ${stats.cooldown}s | Proj ${stats.projectiles} | Pierce ${stats.pierce}`;
+    }
+    if (wid === 'palette_swirl') {
+      return `Orbs ${stats.projectiles} | DMG ${stats.damage} | Orbit ${stats.radius}px`;
+    }
+    return `DMG ${stats.damage} | CD ${stats.cooldown}s | Radius ${stats.radius}px | KB ${stats.knockback ?? 40}px`;
+  }
+
   rollUpgradeChoices(count = 3): UpgradeChoice[] {
     const pool: UpgradeChoice[] = [];
     const newItemPool: UpgradeChoice[] = [];
 
-    // Code Brackets upgrade if not maxed
-    const cbLv = this.weapons.code_brackets ?? 0;
-    const cbDef = WEAPONS.code_brackets;
-    if (cbLv < cbDef.maxLevel) {
-      const nextLv = cbLv + 1;
-      const nextStats = cbDef.levels[nextLv - 1];
-      pool.push({
+    const ownedWeapons = Object.keys(this.weapons) as WeaponId[];
+    const hasWeaponRoom = ownedWeapons.length < MAX_WEAPONS;
+
+    for (const wid of MVP_WEAPON_LIST) {
+      const def = WEAPONS[wid];
+      const curLv = this.weapons[wid] ?? 0;
+      if (curLv >= def.maxLevel) continue;
+      if (curLv === 0 && !hasWeaponRoom) continue;
+
+      const nextLv = curLv + 1;
+      const choice: UpgradeChoice = {
         kind: 'weapon',
-        id: 'code_brackets',
-        title: cbDef.name,
-        subtitle: `Weapon Lv ${cbLv} -> Lv ${nextLv}`,
-        description: `DMG ${nextStats.damage} | CD ${nextStats.cooldown}s | Proj ${nextStats.projectiles} | Pierce ${nextStats.pierce}`,
-        accentColor: cbDef.accentColor,
-        currentLevel: cbLv,
+        id: wid,
+        title: def.name,
+        subtitle: curLv === 0 ? 'NEW Weapon (Lv 1)' : `Weapon Lv ${curLv} -> Lv ${nextLv}`,
+        description: this.formatWeaponNextDesc(wid, nextLv),
+        accentColor: def.accentColor,
+        iconKey: def.iconKey,
+        currentLevel: curLv,
         nextLevel: nextLv,
-      });
+      };
+      pool.push(choice);
+      if (curLv === 0) {
+        newItemPool.push(choice);
+      }
     }
 
     const ownedPassives = Object.keys(this.passives) as PassiveId[];
@@ -195,6 +285,7 @@ export class PlayerState {
         subtitle: curLv === 0 ? 'NEW Passive (Lv 1)' : `Passive Lv ${curLv} -> Lv ${curLv + 1}`,
         description: `${def.perLevelLabel}. ${def.description}`,
         accentColor: def.accentColor,
+        iconKey: def.iconKey,
         currentLevel: curLv,
         nextLevel: curLv + 1,
       };
@@ -207,8 +298,8 @@ export class PlayerState {
     const picked: UpgradeChoice[] = [];
     const pickedIds = new Set<string>();
 
-    // Per DESIGN.md: if there is room, guarantee one slot is a new passive until slots fill
-    if (hasPassiveRoom && newItemPool.length > 0) {
+    // Per DESIGN.md: if there is room, guarantee one slot is a new weapon or passive until slots fill
+    if ((hasWeaponRoom || hasPassiveRoom) && newItemPool.length > 0) {
       const idx = Math.floor(Math.random() * newItemPool.length);
       const first = newItemPool[idx];
       picked.push(first);

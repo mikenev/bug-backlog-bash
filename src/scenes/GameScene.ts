@@ -1,8 +1,18 @@
 import Phaser from 'phaser';
-import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_BASE_STATS } from '../data/player';
-import type { WeaponId } from '../data/weapons';
+import type { BossDef } from '../data/bosses';
+import { PASSIVES, type PassiveId } from '../data/passives';
+import type { SpecialPickupKind } from '../data/pickups';
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  MAX_PASSIVES,
+  MAX_WEAPONS,
+  PLAYER_BASE_STATS,
+} from '../data/player';
+import { WEAPONS, type WeaponId } from '../data/weapons';
 import { DamageNumberSystem } from '../systems/DamageNumberSystem';
 import { EnemySystem, type EnemyEntity } from '../systems/EnemySystem';
+import { PickupSystem } from '../systems/PickupSystem';
 import { PlayerState } from '../systems/PlayerState';
 import { qaHook, type QAStateSnapshot } from '../systems/QAHook';
 import { WeaponSystem } from '../systems/WeaponSystem';
@@ -12,10 +22,17 @@ interface GameSceneData {
   startingWeapon?: WeaponId;
 }
 
+interface HudSlot {
+  box: Phaser.GameObjects.Rectangle;
+  icon: Phaser.GameObjects.Image;
+  levelText: Phaser.GameObjects.Text;
+}
+
 const FIXED_DT = 1 / 60;
 const MAX_STEPS_PER_FRAME = 10;
 const JOYSTICK_MAX_DIST = 48;
 const JOYSTICK_DEADZONE = 6;
+const BOSS_BAR_WIDTH = 340;
 
 function formatTimer(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
@@ -30,6 +47,7 @@ export class GameScene extends Phaser.Scene {
   private enemySystem!: EnemySystem;
   private weaponSystem!: WeaponSystem;
   private xpSystem!: XpSystem;
+  private pickupSystem!: PickupSystem;
   private damageNumbers!: DamageNumberSystem;
 
   private readonly contactBuffer: EnemyEntity[] = [];
@@ -41,6 +59,8 @@ export class GameScene extends Phaser.Scene {
   private isLevelUpOpen = false;
   private isGameOver = false;
   private startingWeapon: WeaponId = 'code_brackets';
+  private bossShakeCooldown = 0;
+  private toastTimer = 0;
 
   // Keyboard inputs
   private cursors?: Phaser.Types.Input.Keyboard.CursorKeys;
@@ -68,7 +88,13 @@ export class GameScene extends Phaser.Scene {
   private levelText!: Phaser.GameObjects.Text;
   private timerText!: Phaser.GameObjects.Text;
   private killsText!: Phaser.GameObjects.Text;
-  private loadoutText!: Phaser.GameObjects.Text;
+  private statusText!: Phaser.GameObjects.Text;
+  private toastText!: Phaser.GameObjects.Text;
+  private weaponSlots: HudSlot[] = [];
+  private passiveSlots: HudSlot[] = [];
+  private bossBarContainer!: Phaser.GameObjects.Container;
+  private bossBarFill!: Phaser.GameObjects.Rectangle;
+  private bossBarLabel!: Phaser.GameObjects.Text;
   private pauseOverlay!: Phaser.GameObjects.Container;
 
   // DOM blur listeners
@@ -95,9 +121,13 @@ export class GameScene extends Phaser.Scene {
     this.isPaused = false;
     this.isLevelUpOpen = false;
     this.isGameOver = false;
+    this.bossShakeCooldown = 0;
+    this.toastTimer = 0;
     this.joyPointerId = null;
     this.joyVecX = 0;
     this.joyVecY = 0;
+    this.weaponSlots = [];
+    this.passiveSlots = [];
   }
 
   create(): void {
@@ -123,6 +153,7 @@ export class GameScene extends Phaser.Scene {
     this.enemySystem = new EnemySystem(this, isMobile);
     this.weaponSystem = new WeaponSystem(this);
     this.xpSystem = new XpSystem(this);
+    this.pickupSystem = new PickupSystem(this);
     this.damageNumbers = new DamageNumberSystem(this);
 
     // 5. Controls
@@ -156,12 +187,10 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0, 0)
       .setDepth(0);
 
-    // Arena outer border
     const border = this.add.graphics().setDepth(3);
     border.lineStyle(6, 0x3bf09c, 0.6);
     border.strokeRect(4, 4, ARENA_WIDTH - 8, ARENA_HEIGHT - 8);
 
-    // Non-blocking studio floor decorations (desks & sticky-note walls)
     let seed = 1337;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
@@ -171,14 +200,10 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < 42; i++) {
       const dx = 160 + rand() * (ARENA_WIDTH - 320);
       const dy = 160 + rand() * (ARENA_HEIGHT - 320);
-      // Keep immediate spawn center clear for readability
       if (Math.hypot(dx - ARENA_WIDTH * 0.5, dy - ARENA_HEIGHT * 0.5) < 160) continue;
 
       const key = i % 3 === 0 ? 'deco_sticky_wall' : 'deco_desk';
-      this.add
-        .image(dx, dy, key)
-        .setDepth(2)
-        .setAlpha(0.5);
+      this.add.image(dx, dy, key).setDepth(2).setAlpha(0.5);
     }
   }
 
@@ -211,7 +236,6 @@ export class GameScene extends Phaser.Scene {
 
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (this.isPaused || this.isLevelUpOpen || this.isGameOver) return;
-      // Left half of screen activates virtual joystick
       if (this.joyPointerId === null && pointer.x < this.scale.width * 0.5 && pointer.y > 60) {
         this.joyPointerId = pointer.id;
         this.joyOriginX = pointer.x;
@@ -262,12 +286,54 @@ export class GameScene extends Phaser.Scene {
     this.joyThumb.setVisible(false);
   }
 
+  private createHudSlotRow(
+    startX: number,
+    startY: number,
+    count: number,
+    borderColor: number
+  ): HudSlot[] {
+    const slots: HudSlot[] = [];
+    const slotSize = 32;
+    const gap = 6;
+    for (let i = 0; i < count; i++) {
+      const cx = startX + i * (slotSize + gap) + slotSize * 0.5;
+      const cy = startY + slotSize * 0.5;
+      const box = this.add
+        .rectangle(cx, cy, slotSize, slotSize, 0x0f1a1d, 0.86)
+        .setStrokeStyle(1.5, borderColor)
+        .setScrollFactor(0)
+        .setDepth(100);
+      const icon = this.add
+        .image(cx, cy - 2, 'icon_weapon_code_brackets')
+        .setScale(0.86)
+        .setScrollFactor(0)
+        .setDepth(101)
+        .setVisible(false);
+      const levelText = this.add
+        .text(cx + slotSize * 0.5 - 2, cy + slotSize * 0.5 - 1, '', {
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+          fontSize: '10px',
+          fontStyle: 'bold',
+          color: '#ffffff',
+          stroke: '#07100d',
+          strokeThickness: 3,
+        })
+        .setOrigin(1, 1)
+        .setScrollFactor(0)
+        .setDepth(102)
+        .setVisible(false);
+
+      slots.push({ box, icon, levelText });
+    }
+    return slots;
+  }
+
   private buildHud(): void {
     const { width, height } = this.scale;
 
     // Top-left HP bar
     const hpX = 18;
-    const hpY = 18;
+    const hpY = 16;
     const hpW = 200;
     const hpH = 20;
 
@@ -298,7 +364,7 @@ export class GameScene extends Phaser.Scene {
       .setDepth(102);
 
     this.levelText = this.add
-      .text(hpX, hpY + 28, 'LV 1', {
+      .text(hpX, hpY + 26, 'LV 1', {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '15px',
         fontStyle: 'bold',
@@ -309,20 +375,25 @@ export class GameScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(102);
 
-    this.loadoutText = this.add
-      .text(hpX + 64, hpY + 30, 'Code Brackets Lv1', {
+    this.statusText = this.add
+      .text(hpX + 60, hpY + 28, '', {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '12px',
-        color: '#b6d9cb',
+        fontStyle: 'bold',
+        color: '#ffd86b',
         stroke: '#07100d',
         strokeThickness: 3,
       })
       .setScrollFactor(0)
       .setDepth(102);
 
+    // Weapon slots (4) and Passive slots (4)
+    this.weaponSlots = this.createHudSlotRow(hpX, hpY + 48, MAX_WEAPONS, 0x3f7062);
+    this.passiveSlots = this.createHudSlotRow(hpX, hpY + 86, MAX_PASSIVES, 0x355466);
+
     // Top-center Timer
     this.timerText = this.add
-      .text(width * 0.5, 22, '00:00', {
+      .text(width * 0.5, 16, '00:00', {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '26px',
         fontStyle: 'bold',
@@ -333,6 +404,48 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5, 0)
       .setScrollFactor(0)
       .setDepth(102);
+
+    // Boss health bar (top-center, below timer)
+    const bossY = 54;
+    const bossBg = this.add
+      .rectangle(width * 0.5, bossY, BOSS_BAR_WIDTH, 18, 0x160d10, 0.92)
+      .setStrokeStyle(2, 0xff5e6c)
+      .setScrollFactor(0);
+    this.bossBarFill = this.add
+      .rectangle(width * 0.5 - (BOSS_BAR_WIDTH - 4) * 0.5, bossY, BOSS_BAR_WIDTH - 4, 14, 0xff4c5b, 1)
+      .setOrigin(0, 0.5)
+      .setScrollFactor(0);
+    this.bossBarLabel = this.add
+      .text(width * 0.5, bossY, 'BOSS', {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        stroke: '#090909',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setScrollFactor(0);
+
+    this.bossBarContainer = this.add
+      .container(0, 0, [bossBg, this.bossBarFill, this.bossBarLabel])
+      .setDepth(104)
+      .setVisible(false);
+
+    // Floating event toast banner
+    this.toastText = this.add
+      .text(width * 0.5, 80, '', {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: '14px',
+        fontStyle: 'bold',
+        color: '#ffe27a',
+        stroke: '#07100d',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5, 0)
+      .setScrollFactor(0)
+      .setDepth(105)
+      .setVisible(false);
 
     // Top-right Kills & Pause button
     const pauseBtn = this.add
@@ -398,6 +511,14 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setScrollFactor(0)
       .setDepth(102);
+  }
+
+  private showToast(message: string, color = '#ffe27a'): void {
+    this.toastText.setText(message);
+    this.toastText.setColor(color);
+    this.toastText.setAlpha(1);
+    this.toastText.setVisible(true);
+    this.toastTimer = 2.6;
   }
 
   private buildPauseOverlay(): void {
@@ -493,7 +614,22 @@ export class GameScene extends Phaser.Scene {
   private fixedUpdate(dt: number): void {
     this.elapsedTime += dt;
 
-    // 1. Player movement (WASD / Arrows / Touch Joystick, normalized diagonal)
+    if (this.bossShakeCooldown > 0) {
+      this.bossShakeCooldown = Math.max(0, this.bossShakeCooldown - dt);
+    }
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) {
+        this.toastText.setVisible(false);
+      } else if (this.toastTimer < 0.6) {
+        this.toastText.setAlpha(this.toastTimer / 0.6);
+      }
+    }
+
+    // 1. Player timers (invuln, coffee buff, slow, regen)
+    this.playerState.tickTimers(dt);
+
+    // 2. Player movement (WASD / Arrows / Touch Joystick, normalized diagonal)
     let moveX = 0;
     let moveY = 0;
 
@@ -516,21 +652,33 @@ export class GameScene extends Phaser.Scene {
       this.playerSprite.y = Phaser.Math.Clamp(this.playerSprite.y + ny, 22, ARENA_HEIGHT - 22);
     }
 
-    // 2. Player invulnerability & regen
+    // Visual blink on invuln or tint on slow/coffee
     if (this.playerState.invulnTimer > 0) {
-      this.playerState.invulnTimer = Math.max(0, this.playerState.invulnTimer - dt);
       const blink = Math.floor(this.playerState.invulnTimer * 20) % 2 === 0;
       this.playerSprite.setAlpha(blink ? 0.45 : 1);
     } else if (this.playerSprite.alpha !== 1) {
       this.playerSprite.setAlpha(1);
     }
 
-    this.playerState.regen(dt);
+    if (this.playerState.slowTimer > 0) {
+      this.playerSprite.setTint(0x9df58c);
+    } else if (this.playerState.coffeeBuffTimer > 0) {
+      this.playerSprite.setTint(0xffe194);
+    } else {
+      this.playerSprite.clearTint();
+    }
 
-    // 3. Enemies update & spatial hash rebuild
+    // 3. Enemies & bosses update + spatial hash rebuild
     const px = this.playerSprite.x;
     const py = this.playerSprite.y;
-    this.enemySystem.update(dt, this.elapsedTime, px, py);
+    this.enemySystem.update(dt, this.elapsedTime, px, py, (bossDef: BossDef) => {
+      this.showToast(`WARNING: MINI-BOSS ${bossDef.name.toUpperCase()} APPEARED!`, '#ff7b89');
+    });
+
+    // Memory Leak puddle slow check
+    if (this.enemySystem.isPlayerInPuddle(px, py, PLAYER_BASE_STATS.hitboxRadius)) {
+      this.playerState.applySlow(2.0);
+    }
 
     // 4. Player contact damage
     const touching = this.enemySystem.queryRadius(
@@ -547,7 +695,7 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 5. Auto-fire weapons & projectile collisions
+    // 5. Auto-fire weapons & collisions
     this.weaponSystem.update(
       dt,
       px,
@@ -555,7 +703,8 @@ export class GameScene extends Phaser.Scene {
       this.playerState,
       this.enemySystem,
       this.damageNumbers,
-      (enemy) => this.handleEnemyKilled(enemy)
+      (enemy) => this.handleEnemyKilled(enemy),
+      () => this.handleBossHit()
     );
 
     // 6. XP pickups magnet & collection
@@ -564,18 +713,54 @@ export class GameScene extends Phaser.Scene {
       this.playerState.addXp(collectedXp);
     }
 
-    // 7. Damage numbers
+    // 7. Studio pickups & Hotfix Chests
+    this.pickupSystem.update(dt, px, py, (kind) => this.handleSpecialPickup(kind));
+
+    // 8. Damage numbers
     this.damageNumbers.update(dt);
 
-    // 8. Trigger level-up screen if pending
+    // 9. Trigger level-up screen if pending
     if (this.playerState.pendingLevelUps > 0) {
       this.openLevelUp();
+    }
+  }
+
+  private handleBossHit(): void {
+    if (this.bossShakeCooldown <= 0) {
+      this.bossShakeCooldown = 0.14;
+      this.cameras.main.shake(65, 0.0025);
     }
   }
 
   private handleEnemyKilled(enemy: EnemyEntity): void {
     this.playerState.kills += 1;
     this.xpSystem.spawn(enemy.x, enemy.y, enemy.xpDrop);
+
+    if (enemy.isBoss) {
+      this.pickupSystem.spawnHotfixChest(enemy.x + 18, enemy.y);
+      this.showToast(`DEFEATED ${enemy.displayName.toUpperCase()}! Grab the Hotfix Chest!`, '#6ef7b2');
+    } else {
+      this.pickupSystem.maybeDropStudioPickup(enemy.x, enemy.y, this.cameras.main);
+    }
+  }
+
+  private handleSpecialPickup(kind: SpecialPickupKind): void {
+    if (kind === 'rubber_duck') {
+      const cleared = this.enemySystem.killAllNonBossOnScreen(this.cameras.main, (enemy) =>
+        this.handleEnemyKilled(enemy)
+      );
+      this.cameras.main.shake(120, 0.004);
+      this.showToast(`RUBBER DUCK! Debugged ${cleared} bugs on screen!`, '#ffd24c');
+    } else if (kind === 'coffee') {
+      this.playerState.applyCoffeeBuff();
+      this.showToast('STUDIO COFFEE! +50% Speed & -30% Cooldowns (8s)', '#ffbe78');
+    } else if (kind === 'commit') {
+      this.xpSystem.magnetizeAll();
+      this.showToast('GIT COMMIT! Pulling all log lines!', '#73d8ff');
+    } else if (kind === 'hotfix_chest') {
+      const msg = this.playerState.applyHotfixChest();
+      this.showToast(msg, '#ffe27a');
+    }
   }
 
   private openLevelUp(): void {
@@ -615,6 +800,7 @@ export class GameScene extends Phaser.Scene {
       time: this.elapsedTime,
       kills: this.playerState.kills,
       level: this.playerState.level,
+      startingWeapon: this.startingWeapon,
       weapons: { ...this.playerState.weapons },
       passives: { ...this.playerState.passives },
     });
@@ -639,9 +825,66 @@ export class GameScene extends Phaser.Scene {
     this.timerText.setText(formatTimer(this.elapsedTime));
     this.killsText.setText(`BUGS: ${this.playerState.kills}`);
 
-    const cbLv = this.playerState.weapons.code_brackets ?? 1;
-    const passiveCount = Object.keys(this.playerState.passives).length;
-    this.loadoutText.setText(`Code Brackets Lv${cbLv}  |  Passives: ${passiveCount}/4`);
+    // Status buff/debuff readout
+    const statuses: string[] = [];
+    if (this.playerState.coffeeBuffTimer > 0) {
+      statuses.push(`COFFEE ${this.playerState.coffeeBuffTimer.toFixed(1)}s`);
+    }
+    if (this.playerState.slowTimer > 0) {
+      statuses.push(`SLOW ${this.playerState.slowTimer.toFixed(1)}s`);
+    }
+    this.statusText.setText(statuses.join('  '));
+
+    // Weapon slots
+    const ownedWeapons = Object.entries(this.playerState.weapons).filter(
+      ([, lv]) => typeof lv === 'number' && lv > 0
+    ) as Array<[WeaponId, number]>;
+    for (let i = 0; i < this.weaponSlots.length; i++) {
+      const slot = this.weaponSlots[i];
+      if (i < ownedWeapons.length) {
+        const [wid, lv] = ownedWeapons[i];
+        const def = WEAPONS[wid];
+        slot.box.setStrokeStyle(1.5, def.accentColor);
+        slot.icon.setTexture(def.iconKey).setVisible(true);
+        slot.levelText.setText(`L${lv}`).setVisible(true);
+      } else {
+        slot.box.setStrokeStyle(1.5, 0x2a4540);
+        slot.icon.setVisible(false);
+        slot.levelText.setVisible(false);
+      }
+    }
+
+    // Passive slots
+    const ownedPassives = Object.entries(this.playerState.passives).filter(
+      ([, lv]) => typeof lv === 'number' && lv > 0
+    ) as Array<[PassiveId, number]>;
+    for (let i = 0; i < this.passiveSlots.length; i++) {
+      const slot = this.passiveSlots[i];
+      if (i < ownedPassives.length) {
+        const [pid, lv] = ownedPassives[i];
+        const def = PASSIVES[pid];
+        slot.box.setStrokeStyle(1.5, def.accentColor);
+        slot.icon.setTexture(def.iconKey).setVisible(true);
+        slot.levelText.setText(`L${lv}`).setVisible(true);
+      } else {
+        slot.box.setStrokeStyle(1.5, 0x263b47);
+        slot.icon.setVisible(false);
+        slot.levelText.setVisible(false);
+      }
+    }
+
+    // Boss health bar
+    const boss = this.enemySystem.getActiveBoss();
+    if (boss) {
+      this.bossBarContainer.setVisible(true);
+      const ratio = Phaser.Math.Clamp(boss.hp / boss.maxHp, 0, 1);
+      this.bossBarFill.width = Math.max(0, (BOSS_BAR_WIDTH - 4) * ratio);
+      this.bossBarLabel.setText(
+        `${boss.displayName.toUpperCase()}  ${Math.max(0, Math.ceil(boss.hp))} / ${boss.maxHp}`
+      );
+    } else {
+      this.bossBarContainer.setVisible(false);
+    }
   }
 
   private getSnapshot(): QAStateSnapshot {
@@ -663,7 +906,7 @@ export class GameScene extends Phaser.Scene {
       kills: this.playerState.kills,
       weapons,
       passives,
-      bossAlive: false,
+      bossAlive: this.enemySystem.hasActiveBoss(),
       result: this.isGameOver ? 'lose' : null,
     };
   }
@@ -700,7 +943,15 @@ export class GameScene extends Phaser.Scene {
         }
       },
       spawnBoss: () => {
-        // Bosses are implemented in M2/M3; safe no-op in M1.
+        if (this.isGameOver) return;
+        this.enemySystem.spawnNextBossForQA(
+          this.playerSprite.x,
+          this.playerSprite.y,
+          (bossDef: BossDef) => {
+            this.showToast(`WARNING: MINI-BOSS ${bossDef.name.toUpperCase()} APPEARED!`, '#ff7b89');
+          }
+        );
+        this.updateHud();
       },
       timeScale: (n: number) => {
         if (!Number.isFinite(n) || n <= 0) return;

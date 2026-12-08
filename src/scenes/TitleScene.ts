@@ -13,7 +13,6 @@ function formatTime(totalSeconds: number): string {
 export class TitleScene extends Phaser.Scene {
   private selectedWeapon: WeaponId = 'code_brackets';
   private cardBorders = new Map<WeaponId, Phaser.GameObjects.Rectangle>();
-  private noteText?: Phaser.GameObjects.Text;
 
   constructor() {
     super({ key: 'Title' });
@@ -30,11 +29,11 @@ export class TitleScene extends Phaser.Scene {
     this.add.tileSprite(0, 0, width, height, 'floor_grid').setOrigin(0, 0);
 
     // Director preview icon
-    this.add.image(cx, Math.max(58, height * 0.11), 'director').setScale(1.6);
+    this.add.image(cx, Math.max(54, height * 0.1), 'director').setScale(1.6);
 
     // Title & subtitle
     this.add
-      .text(cx, Math.max(108, height * 0.2), 'BUG BACKLOG BASH', {
+      .text(cx, Math.max(104, height * 0.19), 'BUG BACKLOG BASH', {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '40px',
         fontStyle: 'bold',
@@ -45,7 +44,7 @@ export class TitleScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.add
-      .text(cx, Math.max(144, height * 0.265), 'Auto-fire studio tools. Clear the QA backlog.', {
+      .text(cx, Math.max(140, height * 0.255), 'Auto-fire studio tools. Clear the QA backlog.', {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '15px',
         color: '#a8cfc0',
@@ -58,7 +57,7 @@ export class TitleScene extends Phaser.Scene {
       this.add
         .text(
           cx,
-          Math.max(170, height * 0.31),
+          Math.max(166, height * 0.3),
           `BEST RUN: ${formatTime(best.bestTime)}   |   MOST BUGS CLOSED: ${best.bestKills}`,
           {
             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
@@ -70,9 +69,9 @@ export class TitleScene extends Phaser.Scene {
     }
 
     // Starting weapon picker
-    const cardsY = Math.max(295, height * 0.52);
+    const cardsY = Math.max(296, height * 0.52);
     this.add
-      .text(cx, cardsY - 96, 'SELECT STARTING STUDIO TOOL', {
+      .text(cx, cardsY - 102, 'SELECT STARTING STUDIO TOOL', {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '14px',
         fontStyle: 'bold',
@@ -81,8 +80,8 @@ export class TitleScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.cardBorders.clear();
-    const cardW = Math.min(250, Math.floor((width - 96) / 3));
-    const cardH = 148;
+    const cardW = Math.min(256, Math.floor((width - 96) / 3));
+    const cardH = 160;
     const gap = 20;
     const totalW = cardW * 3 + gap * 2;
     const startX = cx - totalW * 0.5 + cardW * 0.5;
@@ -98,25 +97,28 @@ export class TitleScene extends Phaser.Scene {
 
       this.cardBorders.set(wid, bg);
 
+      // Weapon icon
+      this.add.image(x, cardsY - 54, def.iconKey).setScale(1.15);
+
       this.add
-        .text(x, cardsY - 46, def.name, {
+        .text(x, cardsY - 24, def.name, {
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-          fontSize: '17px',
+          fontSize: '16px',
           fontStyle: 'bold',
           color: `#${def.accentColor.toString(16).padStart(6, '0')}`,
         })
         .setOrigin(0.5);
 
       this.add
-        .text(x, cardsY - 22, def.role, {
+        .text(x, cardsY - 4, def.role, {
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-          fontSize: '12px',
+          fontSize: '11px',
           color: '#9ec4b7',
         })
         .setOrigin(0.5);
 
       this.add
-        .text(x, cardsY + 14, def.description, {
+        .text(x, cardsY + 34, def.description, {
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
           fontSize: '12px',
           color: '#d6ebe2',
@@ -125,30 +127,11 @@ export class TitleScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
 
-      const badgeLabel = def.implementedInM1 ? 'READY (M1)' : 'COMING IN M2';
-      const badgeColor = def.implementedInM1 ? '#6ef7b2' : '#96a9a3';
-      this.add
-        .text(x, cardsY + 54, badgeLabel, {
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-          fontSize: '11px',
-          fontStyle: 'bold',
-          color: badgeColor,
-        })
-        .setOrigin(0.5);
-
       bg.on('pointerdown', () => this.selectWeapon(wid));
     });
 
-    this.noteText = this.add
-      .text(cx, cardsY + 94, '', {
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        fontSize: '12px',
-        color: '#ffd86b',
-      })
-      .setOrigin(0.5);
-
     // Start button
-    const btnY = Math.min(height - 78, cardsY + 142);
+    const btnY = Math.min(height - 74, cardsY + 132);
     const startBtn = this.add
       .rectangle(cx, btnY, 240, 50, 0x26b873, 1)
       .setStrokeStyle(3, 0x8effc8)
@@ -194,13 +177,6 @@ export class TitleScene extends Phaser.Scene {
     for (const [id, rect] of this.cardBorders.entries()) {
       const def = WEAPONS[id];
       rect.setStrokeStyle(3, id === wid ? def.accentColor : 0x2b4540);
-    }
-    if (!WEAPONS[wid].implementedInM1) {
-      this.noteText?.setText(
-        `${WEAPONS[wid].name} arrives in M2 — M1 runs start with Code Brackets.`
-      );
-    } else {
-      this.noteText?.setText('');
     }
   }
 
