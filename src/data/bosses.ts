@@ -1,4 +1,8 @@
-export type BossKind = 'memory_leak' | 'infinite_loop' | 'segmentation_fault';
+export type BossKind =
+  | 'memory_leak'
+  | 'infinite_loop'
+  | 'segmentation_fault'
+  | 'release_blocker';
 
 export interface BossDef {
   id: BossKind;
@@ -12,7 +16,8 @@ export interface BossDef {
   xpDrop: number;
   radius: number;
   color: number;
-  pattern: 'puddle' | 'orbit_summon' | 'charge';
+  pattern: 'puddle' | 'orbit_summon' | 'charge' | 'release_blocker';
+  isFinalBoss?: boolean;
 }
 
 export const BOSSES: Record<BossKind, BossDef> = {
@@ -58,7 +63,29 @@ export const BOSSES: Record<BossKind, BossDef> = {
     color: 0xff5e6c,
     pattern: 'charge',
   },
+  release_blocker: {
+    id: 'release_blocker',
+    name: 'The Release Blocker',
+    tag: 'BLOCKER',
+    textureKey: 'boss_release_blocker',
+    appearTimeSeconds: 480, // 8:00
+    hp: 5000,
+    speed: 55,
+    contactDamage: 25,
+    xpDrop: 20,
+    radius: 42,
+    color: 0xff3b5c,
+    pattern: 'release_blocker',
+    isFinalBoss: true,
+  },
 };
+
+export const BOSS_SCHEDULE: BossKind[] = [
+  'memory_leak',
+  'infinite_loop',
+  'segmentation_fault',
+  'release_blocker',
+];
 
 export const MINI_BOSS_SCHEDULE: BossKind[] = [
   'memory_leak',

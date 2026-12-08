@@ -10,6 +10,7 @@ import {
   PLAYER_BASE_STATS,
 } from '../data/player';
 import { WEAPONS, type WeaponId } from '../data/weapons';
+import { audioSystem } from '../systems/AudioSystem';
 import { DamageNumberSystem } from '../systems/DamageNumberSystem';
 import { EnemySystem, type EnemyEntity } from '../systems/EnemySystem';
 import { PickupSystem } from '../systems/PickupSystem';
@@ -58,9 +59,12 @@ export class GameScene extends Phaser.Scene {
   private isPaused = false;
   private isLevelUpOpen = false;
   private isGameOver = false;
+  private runResult: 'win' | 'lose' | null = null;
   private startingWeapon: WeaponId = 'code_brackets';
   private bossShakeCooldown = 0;
+  private hurtFlashAlpha = 0;
   private toastTimer = 0;
+  private unsubMute?: () => void;
 
   // Keyboard inputs
   private cursors?: Phaser.Types.Input.Keyboard.CursorKeys;
@@ -95,9 +99,11 @@ export class GameScene extends Phaser.Scene {
   private bossBarContainer!: Phaser.GameObjects.Container;
   private bossBarFill!: Phaser.GameObjects.Rectangle;
   private bossBarLabel!: Phaser.GameObjects.Text;
+  private muteIcon!: Phaser.GameObjects.Image;
+  private hurtFlashRect!: Phaser.GameObjects.Rectangle;
   private pauseOverlay!: Phaser.GameObjects.Container;
 
-  // DOM blur listeners
+  // DOM blur / orientation listeners
   private onWindowBlur = () => {
     if (!this.isPaused && !this.isLevelUpOpen && !this.isGameOver) {
       this.setPaused(true);
@@ -105,6 +111,20 @@ export class GameScene extends Phaser.Scene {
   };
   private onVisibilityChange = () => {
     if (document.hidden && !this.isPaused && !this.isLevelUpOpen && !this.isGameOver) {
+      this.setPaused(true);
+    }
+  };
+  private onWindowResize = () => {
+    const isCoarse =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(pointer: coarse)').matches;
+    if (
+      isCoarse &&
+      window.innerHeight > window.innerWidth &&
+      !this.isPaused &&
+      !this.isLevelUpOpen &&
+      !this.isGameOver
+    ) {
       this.setPaused(true);
     }
   };
@@ -121,7 +141,9 @@ export class GameScene extends Phaser.Scene {
     this.isPaused = false;
     this.isLevelUpOpen = false;
     this.isGameOver = false;
+    this.runResult = null;
     this.bossShakeCooldown = 0;
+    this.hurtFlashAlpha = 0;
     this.toastTimer = 0;
     this.joyPointerId = null;
     this.joyVecX = 0;
@@ -165,18 +187,30 @@ export class GameScene extends Phaser.Scene {
     this.buildPauseOverlay();
     this.updateHud();
 
-    // 7. Blur-pause listeners
+    // 7. Blur-pause & orientation listeners + audio
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('resize', this.onWindowResize);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.game.events.on(Phaser.Core.Events.BLUR, this.onWindowBlur);
+
+    audioSystem.startMusic();
+    audioSystem.setBossMode(false);
+    audioSystem.setIntensity(0);
+    this.unsubMute = audioSystem.onMuteChange((muted) => {
+      this.muteIcon?.setTexture(muted ? 'icon_sound_off' : 'icon_sound_on');
+    });
 
     // 8. Register QA hook bridge
     this.registerQaBridge();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       window.removeEventListener('blur', this.onWindowBlur);
+      window.removeEventListener('resize', this.onWindowResize);
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
       this.game.events.off(Phaser.Core.Events.BLUR, this.onWindowBlur);
+      this.unsubMute?.();
+      this.unsubMute = undefined;
+      audioSystem.stopMusic();
       qaHook.registerGameBridge(null);
     });
   }
@@ -197,13 +231,15 @@ export class GameScene extends Phaser.Scene {
       return (seed - 1) / 2147483646;
     };
 
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 54; i++) {
       const dx = 160 + rand() * (ARENA_WIDTH - 320);
       const dy = 160 + rand() * (ARENA_HEIGHT - 320);
       if (Math.hypot(dx - ARENA_WIDTH * 0.5, dy - ARENA_HEIGHT * 0.5) < 160) continue;
 
-      const key = i % 3 === 0 ? 'deco_sticky_wall' : 'deco_desk';
-      this.add.image(dx, dy, key).setDepth(2).setAlpha(0.5);
+      const mod = i % 4;
+      const key =
+        mod === 0 ? 'deco_sticky_wall' : mod === 1 ? 'deco_monitor_rack' : 'deco_desk';
+      this.add.image(dx, dy, key).setDepth(2).setAlpha(0.52);
     }
   }
 
@@ -220,6 +256,10 @@ export class GameScene extends Phaser.Scene {
 
     kb.on('keydown-ESC', () => this.togglePause());
     kb.on('keydown-P', () => this.togglePause());
+    kb.on('keydown-M', () => {
+      audioSystem.toggleMute();
+      this.showToast(audioSystem.isMuted ? 'AUDIO MUTED' : 'AUDIO UNMUTED', '#a8cfc0');
+    });
   }
 
   private setupVirtualJoystick(): void {
@@ -447,7 +487,7 @@ export class GameScene extends Phaser.Scene {
       .setDepth(105)
       .setVisible(false);
 
-    // Top-right Kills & Pause button
+    // Top-right Kills, Mute button & Pause button
     const pauseBtn = this.add
       .rectangle(width - 34, 28, 36, 32, 0x132226, 0.9)
       .setStrokeStyle(2, 0x457367)
@@ -466,10 +506,30 @@ export class GameScene extends Phaser.Scene {
       .setScrollFactor(0)
       .setDepth(103);
 
-    pauseBtn.on('pointerdown', () => this.togglePause());
+    pauseBtn.on('pointerdown', () => {
+      audioSystem.playUiClick();
+      this.togglePause();
+    });
+
+    const muteBtn = this.add
+      .rectangle(width - 78, 28, 36, 32, 0x132226, 0.9)
+      .setStrokeStyle(2, 0x457367)
+      .setScrollFactor(0)
+      .setDepth(102)
+      .setInteractive({ useHandCursor: true });
+
+    this.muteIcon = this.add
+      .image(width - 78, 28, audioSystem.isMuted ? 'icon_sound_off' : 'icon_sound_on')
+      .setScrollFactor(0)
+      .setDepth(103);
+
+    muteBtn.on('pointerdown', () => {
+      audioSystem.toggleMute();
+      this.showToast(audioSystem.isMuted ? 'AUDIO MUTED' : 'AUDIO UNMUTED', '#a8cfc0');
+    });
 
     this.killsText = this.add
-      .text(width - 66, 20, 'BUGS: 0', {
+      .text(width - 110, 20, 'BUGS: 0', {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '15px',
         fontStyle: 'bold',
@@ -480,6 +540,12 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(1, 0)
       .setScrollFactor(0)
       .setDepth(102);
+
+    // Subtle red screen hurt flash overlay
+    this.hurtFlashRect = this.add
+      .rectangle(width * 0.5, height * 0.5, width, height, 0xff2a4b, 0)
+      .setScrollFactor(0)
+      .setDepth(95);
 
     // Bottom XP bar
     const xpH = 14;
@@ -584,6 +650,7 @@ export class GameScene extends Phaser.Scene {
   private setPaused(paused: boolean): void {
     this.isPaused = paused;
     this.pauseOverlay.setVisible(paused);
+    audioSystem.setMusicPaused(paused);
     if (paused) {
       this.resetJoystick();
     }
@@ -617,6 +684,10 @@ export class GameScene extends Phaser.Scene {
     if (this.bossShakeCooldown > 0) {
       this.bossShakeCooldown = Math.max(0, this.bossShakeCooldown - dt);
     }
+    if (this.hurtFlashAlpha > 0) {
+      this.hurtFlashAlpha = Math.max(0, this.hurtFlashAlpha - dt * 1.4);
+      this.hurtFlashRect.setFillStyle(0xff2a4b, this.hurtFlashAlpha);
+    }
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
       if (this.toastTimer <= 0) {
@@ -625,6 +696,10 @@ export class GameScene extends Phaser.Scene {
         this.toastText.setAlpha(this.toastTimer / 0.6);
       }
     }
+
+    // Update music intensity & boss layer
+    audioSystem.setIntensity(this.elapsedTime / 60);
+    audioSystem.setBossMode(this.enemySystem.hasActiveBoss());
 
     // 1. Player timers (invuln, coffee buff, slow, regen)
     this.playerState.tickTimers(dt);
@@ -671,16 +746,31 @@ export class GameScene extends Phaser.Scene {
     // 3. Enemies & bosses update + spatial hash rebuild
     const px = this.playerSprite.x;
     const py = this.playerSprite.y;
-    this.enemySystem.update(dt, this.elapsedTime, px, py, (bossDef: BossDef) => {
-      this.showToast(`WARNING: MINI-BOSS ${bossDef.name.toUpperCase()} APPEARED!`, '#ff7b89');
-    });
+    let projectileHitDamage = 0;
+    this.enemySystem.update(
+      dt,
+      this.elapsedTime,
+      px,
+      py,
+      (bossDef: BossDef) => this.handleBossSpawned(bossDef),
+      (_boss: EnemyEntity, phase: number) => this.handleBossPhaseChange(phase),
+      (dmg: number) => {
+        projectileHitDamage = Math.max(projectileHitDamage, dmg);
+      }
+    );
 
     // Memory Leak puddle slow check
     if (this.enemySystem.isPlayerInPuddle(px, py, PLAYER_BASE_STATS.hitboxRadius)) {
       this.playerState.applySlow(2.0);
     }
 
-    // 4. Player contact damage
+    // 4. Player contact & enemy projectile damage
+    if (projectileHitDamage > 0 && this.playerState.invulnTimer <= 0) {
+      if (this.applyPlayerDamage(projectileHitDamage)) {
+        return;
+      }
+    }
+
     const touching = this.enemySystem.queryRadius(
       px,
       py,
@@ -688,9 +778,7 @@ export class GameScene extends Phaser.Scene {
       this.contactBuffer
     );
     if (touching.length > 0 && this.playerState.invulnTimer <= 0) {
-      const hit = this.playerState.takeDamage(touching[0].contactDamage);
-      if (hit && this.playerState.hp <= 0) {
-        this.triggerLose();
+      if (this.applyPlayerDamage(touching[0].contactDamage)) {
         return;
       }
     }
@@ -706,10 +794,12 @@ export class GameScene extends Phaser.Scene {
       (enemy) => this.handleEnemyKilled(enemy),
       () => this.handleBossHit()
     );
+    if (this.isGameOver) return;
 
     // 6. XP pickups magnet & collection
     const collectedXp = this.xpSystem.update(dt, px, py, this.playerState.pickupRadius);
     if (collectedXp > 0) {
+      audioSystem.playPickup();
       this.playerState.addXp(collectedXp);
     }
 
@@ -725,6 +815,40 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private applyPlayerDamage(rawDamage: number): boolean {
+    const hit = this.playerState.takeDamage(rawDamage);
+    if (!hit) return false;
+    audioSystem.playPlayerHurt();
+    this.hurtFlashAlpha = 0.28;
+    this.hurtFlashRect.setFillStyle(0xff2a4b, this.hurtFlashAlpha);
+    this.cameras.main.shake(90, 0.004);
+    if (this.playerState.hp <= 0) {
+      this.triggerLose();
+      return true;
+    }
+    return false;
+  }
+
+  private handleBossSpawned(bossDef: BossDef): void {
+    audioSystem.playBossSpawn();
+    this.cameras.main.shake(180, 0.005);
+    if (bossDef.isFinalBoss) {
+      this.showToast(`FINAL BOSS: ${bossDef.name.toUpperCase()} APPEARED!`, '#ffd54a');
+    } else {
+      this.showToast(`WARNING: MINI-BOSS ${bossDef.name.toUpperCase()} APPEARED!`, '#ff7b89');
+    }
+  }
+
+  private handleBossPhaseChange(phase: number): void {
+    audioSystem.playBossSpawn();
+    this.cameras.main.shake(160, 0.005);
+    if (phase === 2) {
+      this.showToast('RELEASE BLOCKER PHASE 2: MEMORY LEAKS SUMMONED!', '#ffb347');
+    } else if (phase === 3) {
+      this.showToast('RELEASE BLOCKER PHASE 3: ERROR STORM!', '#ff4c5b');
+    }
+  }
+
   private handleBossHit(): void {
     if (this.bossShakeCooldown <= 0) {
       this.bossShakeCooldown = 0.14;
@@ -736,6 +860,11 @@ export class GameScene extends Phaser.Scene {
     this.playerState.kills += 1;
     this.xpSystem.spawn(enemy.x, enemy.y, enemy.xpDrop);
 
+    if (enemy.isFinalBoss) {
+      this.triggerWin();
+      return;
+    }
+
     if (enemy.isBoss) {
       this.pickupSystem.spawnHotfixChest(enemy.x + 18, enemy.y);
       this.showToast(`DEFEATED ${enemy.displayName.toUpperCase()}! Grab the Hotfix Chest!`, '#6ef7b2');
@@ -745,6 +874,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handleSpecialPickup(kind: SpecialPickupKind): void {
+    audioSystem.playSpecialPickup();
     if (kind === 'rubber_duck') {
       const cleared = this.enemySystem.killAllNonBossOnScreen(this.cameras.main, (enemy) =>
         this.handleEnemyKilled(enemy)
@@ -768,6 +898,7 @@ export class GameScene extends Phaser.Scene {
     this.isLevelUpOpen = true;
     this.resetJoystick();
     this.updateHud();
+    audioSystem.setMusicPaused(true);
 
     this.scene.pause('Game');
     this.scene.launch('LevelUp', {
@@ -776,17 +907,49 @@ export class GameScene extends Phaser.Scene {
         this.isLevelUpOpen = false;
         qaHook.setActiveScene('Game');
         this.updateHud();
+        audioSystem.setMusicPaused(false);
         this.scene.resume('Game');
       },
+    });
+  }
+
+  private triggerWin(): void {
+    if (this.isGameOver) return;
+    this.isGameOver = true;
+    this.runResult = 'win';
+    this.isLevelUpOpen = false;
+    this.resetJoystick();
+    this.updateHud();
+    audioSystem.stopMusic();
+    audioSystem.playWin();
+
+    if (this.scene.isActive('LevelUp')) {
+      this.scene.stop('LevelUp');
+    }
+
+    const snapshot = this.getSnapshot();
+    qaHook.setResult('win', snapshot);
+
+    this.scene.start('Results', {
+      result: 'win',
+      time: this.elapsedTime,
+      kills: this.playerState.kills,
+      level: this.playerState.level,
+      startingWeapon: this.startingWeapon,
+      weapons: { ...this.playerState.weapons },
+      passives: { ...this.playerState.passives },
     });
   }
 
   private triggerLose(): void {
     if (this.isGameOver) return;
     this.isGameOver = true;
+    this.runResult = 'lose';
     this.isLevelUpOpen = false;
     this.resetJoystick();
     this.updateHud();
+    audioSystem.stopMusic();
+    audioSystem.playLose();
 
     if (this.scene.isActive('LevelUp')) {
       this.scene.stop('LevelUp');
@@ -844,9 +1007,13 @@ export class GameScene extends Phaser.Scene {
       if (i < ownedWeapons.length) {
         const [wid, lv] = ownedWeapons[i];
         const def = WEAPONS[wid];
-        slot.box.setStrokeStyle(1.5, def.accentColor);
+        const evolved = this.playerState.isEvolved(wid);
+        slot.box.setStrokeStyle(evolved ? 2.5 : 1.5, evolved ? 0xffd54a : def.accentColor);
         slot.icon.setTexture(def.iconKey).setVisible(true);
-        slot.levelText.setText(`L${lv}`).setVisible(true);
+        slot.levelText
+          .setText(evolved ? 'EVO' : `L${lv}`)
+          .setColor(evolved ? '#ffe45e' : '#ffffff')
+          .setVisible(true);
       } else {
         slot.box.setStrokeStyle(1.5, 0x2a4540);
         slot.icon.setVisible(false);
@@ -879,8 +1046,9 @@ export class GameScene extends Phaser.Scene {
       this.bossBarContainer.setVisible(true);
       const ratio = Phaser.Math.Clamp(boss.hp / boss.maxHp, 0, 1);
       this.bossBarFill.width = Math.max(0, (BOSS_BAR_WIDTH - 4) * ratio);
+      const phaseTag = boss.isFinalBoss ? ` [P${boss.bossStage}]` : '';
       this.bossBarLabel.setText(
-        `${boss.displayName.toUpperCase()}  ${Math.max(0, Math.ceil(boss.hp))} / ${boss.maxHp}`
+        `${boss.displayName.toUpperCase()}${phaseTag}  ${Math.max(0, Math.ceil(boss.hp))} / ${boss.maxHp}`
       );
     } else {
       this.bossBarContainer.setVisible(false);
@@ -907,7 +1075,7 @@ export class GameScene extends Phaser.Scene {
       weapons,
       passives,
       bossAlive: this.enemySystem.hasActiveBoss(),
-      result: this.isGameOver ? 'lose' : null,
+      result: this.runResult,
     };
   }
 
@@ -944,12 +1112,12 @@ export class GameScene extends Phaser.Scene {
       },
       spawnBoss: () => {
         if (this.isGameOver) return;
+        const explicitFinal = this.elapsedTime >= 480 ? 'release_blocker' : undefined;
         this.enemySystem.spawnNextBossForQA(
           this.playerSprite.x,
           this.playerSprite.y,
-          (bossDef: BossDef) => {
-            this.showToast(`WARNING: MINI-BOSS ${bossDef.name.toUpperCase()} APPEARED!`, '#ff7b89');
-          }
+          (bossDef: BossDef) => this.handleBossSpawned(bossDef),
+          explicitFinal
         );
         this.updateHud();
       },

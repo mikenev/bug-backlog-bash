@@ -5,10 +5,10 @@ import {
   COFFEE_BUFF_DURATION,
   COFFEE_BUFF_SPEED_MULT,
 } from '../data/pickups';
-import { MVP_WEAPON_LIST, WEAPONS, type WeaponId } from '../data/weapons';
+import { EVOLUTIONS, MVP_WEAPON_LIST, WEAPONS, type EvolutionDef, type WeaponId } from '../data/weapons';
 
 export interface UpgradeChoice {
-  kind: 'weapon' | 'passive' | 'heal';
+  kind: 'weapon' | 'passive' | 'heal' | 'evolution';
   id: string;
   title: string;
   subtitle: string;
@@ -17,6 +17,7 @@ export interface UpgradeChoice {
   iconKey?: string;
   currentLevel: number;
   nextLevel: number;
+  isGold?: boolean;
 }
 
 export class PlayerState {
@@ -36,6 +37,7 @@ export class PlayerState {
 
   weapons: Partial<Record<WeaponId, number>>;
   passives: Partial<Record<PassiveId, number>>;
+  evolutions: Partial<Record<WeaponId, boolean>>;
 
   // Extra fallback bonuses if all slots are maxed
   bonusDamagePct = 0;
@@ -54,6 +56,26 @@ export class PlayerState {
     this.godMode = false;
     this.weapons = { [startingWeapon]: 1 };
     this.passives = {};
+    this.evolutions = {};
+  }
+
+  isEvolved(wid: WeaponId): boolean {
+    return Boolean(this.evolutions[wid]);
+  }
+
+  getAvailableEvolutions(): EvolutionDef[] {
+    const eligible: EvolutionDef[] = [];
+    for (const wid of MVP_WEAPON_LIST) {
+      if (this.evolutions[wid]) continue;
+      const weaponLv = this.weapons[wid] ?? 0;
+      if (weaponLv < WEAPONS[wid].maxLevel) continue;
+      const evo = EVOLUTIONS[wid];
+      const passiveLv = this.passives[evo.pairedPassiveId] ?? 0;
+      if (passiveLv >= evo.minPassiveLevel) {
+        eligible.push(evo);
+      }
+    }
+    return eligible;
   }
 
   get moveSpeed(): number {
@@ -204,7 +226,10 @@ export class PlayerState {
   }
 
   applyChoice(choice: UpgradeChoice): void {
-    if (choice.kind === 'weapon') {
+    if (choice.kind === 'evolution') {
+      const wid = choice.id as WeaponId;
+      this.evolutions[wid] = true;
+    } else if (choice.kind === 'weapon') {
       const wid = choice.id as WeaponId;
       const cur = this.weapons[wid] ?? 0;
       const maxLv = WEAPONS[wid].maxLevel;
@@ -361,6 +386,24 @@ export class PlayerState {
         picked.push(fb);
         pickedIds.add(fb.id);
       }
+    }
+
+    // Per DESIGN.md: Evolution offered as a gold fourth card once weapon Lv5 + paired passive Lv3+
+    const availableEvos = this.getAvailableEvolutions();
+    if (availableEvos.length > 0) {
+      const evo = availableEvos[Math.floor(Math.random() * availableEvos.length)];
+      picked.push({
+        kind: 'evolution',
+        id: evo.weaponId,
+        title: evo.name,
+        subtitle: 'SHIPPED EVOLUTION',
+        description: evo.description,
+        accentColor: evo.accentColor,
+        iconKey: evo.iconKey,
+        currentLevel: 5,
+        nextLevel: 6,
+        isGold: true,
+      });
     }
 
     return picked;

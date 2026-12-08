@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { MVP_WEAPON_LIST, WEAPONS, type WeaponId } from '../data/weapons';
+import { audioSystem } from '../systems/AudioSystem';
 import { qaHook } from '../systems/QAHook';
 import { loadBestRecords } from '../systems/Storage';
 
@@ -155,7 +156,7 @@ export class TitleScene extends Phaser.Scene {
       .text(
         cx,
         height - 24,
-        'Move: WASD / Arrows / Touch Joystick   |   Pause: Esc / P   |   Level-Up: 1 / 2 / 3 & R Reroll',
+        'Move: WASD / Arrows / Touch Joystick   |   Pause: Esc / P   |   Mute: M   |   Level-Up: 1-4 & R Reroll',
         {
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
           fontSize: '12px',
@@ -164,15 +165,35 @@ export class TitleScene extends Phaser.Scene {
       )
       .setOrigin(0.5);
 
+    // Top-right Mute icon button
+    const muteBtn = this.add
+      .rectangle(width - 34, 28, 38, 34, 0x132226, 0.92)
+      .setStrokeStyle(2, 0x457367)
+      .setInteractive({ useHandCursor: true });
+    const muteIcon = this.add.image(
+      width - 34,
+      28,
+      audioSystem.isMuted ? 'icon_sound_off' : 'icon_sound_on'
+    );
+    muteBtn.on('pointerdown', () => audioSystem.toggleMute());
+    const unsubMute = audioSystem.onMuteChange((muted) => {
+      muteIcon.setTexture(muted ? 'icon_sound_off' : 'icon_sound_on');
+    });
+
+    const toggleMute = () => audioSystem.toggleMute();
     this.input.keyboard?.on('keydown-ENTER', this.startRun, this);
     this.input.keyboard?.on('keydown-SPACE', this.startRun, this);
+    this.input.keyboard?.on('keydown-M', toggleMute);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      unsubMute();
       this.input.keyboard?.off('keydown-ENTER', this.startRun, this);
       this.input.keyboard?.off('keydown-SPACE', this.startRun, this);
+      this.input.keyboard?.off('keydown-M', toggleMute);
     });
   }
 
   private selectWeapon(wid: WeaponId): void {
+    audioSystem.playUiClick();
     this.selectedWeapon = wid;
     for (const [id, rect] of this.cardBorders.entries()) {
       const def = WEAPONS[id];
@@ -181,6 +202,7 @@ export class TitleScene extends Phaser.Scene {
   }
 
   private startRun(): void {
+    audioSystem.playUiClick();
     this.scene.start('Game', { startingWeapon: this.selectedWeapon });
   }
 }

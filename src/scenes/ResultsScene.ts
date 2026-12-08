@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
 import type { WeaponId } from '../data/weapons';
+import { audioSystem } from '../systems/AudioSystem';
 import { qaHook } from '../systems/QAHook';
-import { saveBestRecords } from '../systems/Storage';
+import { loadBestRecords, saveBestRecords } from '../systems/Storage';
 
 interface ResultsSceneData {
   result: 'win' | 'lose';
@@ -52,6 +53,9 @@ export class ResultsScene extends Phaser.Scene {
       bossAlive: false,
     });
 
+    const prevBest = loadBestRecords();
+    const isNewBestTime = Math.floor(time) > prevBest.bestTime && Math.floor(time) > 0;
+    const isNewBestKills = kills > prevBest.bestKills && kills > 0;
     const best = saveBestRecords(time, kills);
     const { width, height } = this.scale;
     const cx = width * 0.5;
@@ -62,18 +66,29 @@ export class ResultsScene extends Phaser.Scene {
     const isWin = result === 'win';
     const accent = isWin ? 0x6ef7b2 : 0xff6b78;
     const accentHex = isWin ? '#6ef7b2' : '#ff6b78';
-    const heading = isWin ? 'BUILD SHIPPED: v1.0' : 'BUILD BROKEN: stack trace';
+    const heading = isWin ? 'BUILD SHIPPED! (v1.0)' : 'BUILD BROKEN: stack trace';
+    const subheading = isWin
+      ? 'QA REPORT CARD  //  STATUS: PASSED — RELEASE BLOCKER CLOSED'
+      : 'QA REPORT CARD  //  STATUS: FAILED — OVERWHELMED BY BACKLOG';
 
     this.add
-      .rectangle(cx, cy, Math.min(540, width - 48), 340, 0x121f23, 0.96)
+      .rectangle(cx, cy, Math.min(580, width - 48), 380, 0x121f23, 0.96)
       .setStrokeStyle(3, accent);
 
     this.add
-      .text(cx, cy - 126, heading, {
+      .text(cx, cy - 144, heading, {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-        fontSize: '26px',
+        fontSize: '28px',
         fontStyle: 'bold',
         color: accentHex,
+      })
+      .setOrigin(0.5);
+
+    this.add
+      .text(cx, cy - 110, subheading, {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        fontSize: '11px',
+        color: '#9fc4b6',
       })
       .setOrigin(0.5);
 
@@ -81,27 +96,27 @@ export class ResultsScene extends Phaser.Scene {
       `TIME SURVIVED : ${formatTime(time)}`,
       `BUGS CLOSED   : ${kills}`,
       `LEVEL REACHED : ${level}`,
-      `BUILD VERSION : v0.2.0-m2`,
-      `BEST TIME     : ${formatTime(best.bestTime)}`,
-      `MOST CLOSED   : ${best.bestKills}`,
+      `BUILD VERSION : ${isWin ? 'v1.0.0-shipped' : 'v1.0.0-rc1'}`,
+      `BEST TIME     : ${formatTime(best.bestTime)}${isNewBestTime ? '  ★ NEW BEST!' : ''}`,
+      `MOST CLOSED   : ${best.bestKills}${isNewBestKills ? '  ★ NEW BEST!' : ''}`,
     ];
 
     this.add
-      .text(cx, cy - 12, rows.join('\n'), {
+      .text(cx, cy - 4, rows.join('\n'), {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '16px',
         color: '#d8f5e3',
-        lineSpacing: 8,
+        lineSpacing: 9,
       })
       .setOrigin(0.5);
 
     const restartBtn = this.add
-      .rectangle(cx - 108, cy + 122, 196, 44, 0x26b873, 1)
+      .rectangle(cx - 108, cy + 136, 196, 44, 0x26b873, 1)
       .setStrokeStyle(2, 0x8effc8)
       .setInteractive({ useHandCursor: true });
 
     this.add
-      .text(cx - 108, cy + 122, 'RESTART (Enter)', {
+      .text(cx - 108, cy + 136, 'RESTART (Enter)', {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '15px',
         fontStyle: 'bold',
@@ -110,12 +125,12 @@ export class ResultsScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     const titleBtn = this.add
-      .rectangle(cx + 108, cy + 122, 160, 44, 0x26383e, 1)
+      .rectangle(cx + 108, cy + 136, 160, 44, 0x26383e, 1)
       .setStrokeStyle(2, 0x7ca69a)
       .setInteractive({ useHandCursor: true });
 
     this.add
-      .text(cx + 108, cy + 122, 'TITLE', {
+      .text(cx + 108, cy + 136, 'TITLE', {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '15px',
         fontStyle: 'bold',
@@ -123,18 +138,26 @@ export class ResultsScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    const restart = () =>
+    const restart = () => {
+      audioSystem.playUiClick();
       this.scene.start('Game', {
         startingWeapon: this.dataPayload.startingWeapon ?? 'code_brackets',
       });
-    const goTitle = () => this.scene.start('Title');
+    };
+    const goTitle = () => {
+      audioSystem.playUiClick();
+      this.scene.start('Title');
+    };
+    const toggleMute = () => audioSystem.toggleMute();
 
     restartBtn.on('pointerdown', restart);
     titleBtn.on('pointerdown', goTitle);
 
     this.input.keyboard?.on('keydown-ENTER', restart);
+    this.input.keyboard?.on('keydown-M', toggleMute);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.input.keyboard?.off('keydown-ENTER', restart);
+      this.input.keyboard?.off('keydown-M', toggleMute);
     });
   }
 }

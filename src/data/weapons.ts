@@ -81,3 +81,43 @@ export const MVP_WEAPON_LIST: WeaponId[] = [
   'palette_swirl',
   'soundwave_pulse',
 ];
+
+export interface EvolutionDef {
+  weaponId: WeaponId;
+  pairedPassiveId: 'coffee_mug' | 'second_monitor' | 'headphones';
+  minPassiveLevel: number;
+  name: string;
+  description: string;
+  iconKey: string;
+  accentColor: number;
+}
+
+export const EVOLUTIONS: Record<WeaponId, EvolutionDef> = {
+  code_brackets: {
+    weaponId: 'code_brackets',
+    pairedPassiveId: 'coffee_mug',
+    minPassiveLevel: 3,
+    name: 'Recursive Refactor',
+    description: 'Brackets orbit the Director in a ring while also firing forward.',
+    iconKey: 'icon_weapon_code_brackets',
+    accentColor: 0xffd54a,
+  },
+  palette_swirl: {
+    weaponId: 'palette_swirl',
+    pairedPassiveId: 'second_monitor',
+    minPassiveLevel: 3,
+    name: 'Masterpiece',
+    description: 'Orbiting paint orbs leave glowing paint trails that damage bugs for 2s.',
+    iconKey: 'icon_weapon_palette_swirl',
+    accentColor: 0xffd54a,
+  },
+  soundwave_pulse: {
+    weaponId: 'soundwave_pulse',
+    pairedPassiveId: 'headphones',
+    minPassiveLevel: 3,
+    name: 'Drop the Beat',
+    description: 'Pulses arrive in a double beat and stun hit bugs for 0.3s.',
+    iconKey: 'icon_weapon_soundwave_pulse',
+    accentColor: 0xffd54a,
+  },
+};

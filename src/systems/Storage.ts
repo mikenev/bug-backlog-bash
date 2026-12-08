@@ -1,9 +1,26 @@
 const STORAGE_KEY_BEST_TIME = 'bbb_best_time_sec';
 const STORAGE_KEY_BEST_KILLS = 'bbb_best_kills';
+const STORAGE_KEY_MUTED = 'bbb_muted';
 
 export interface BestRecords {
   bestTime: number;
   bestKills: number;
+}
+
+export function loadMuted(): boolean {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY_MUTED) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveMuted(muted: boolean): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY_MUTED, muted ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function loadBestRecords(): BestRecords {

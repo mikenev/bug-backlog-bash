@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { audioSystem } from '../systems/AudioSystem';
 import type { PlayerState, UpgradeChoice } from '../systems/PlayerState';
 import { qaHook } from '../systems/QAHook';
 
@@ -26,6 +27,7 @@ export class LevelUpScene extends Phaser.Scene {
 
   create(): void {
     qaHook.setActiveScene('LevelUp');
+    audioSystem.playLevelUp();
     this.choices = this.playerState.rollUpgradeChoices(3);
     this.renderOverlay();
 
@@ -33,13 +35,17 @@ export class LevelUpScene extends Phaser.Scene {
     kb?.on('keydown-ONE', this.onKey1, this);
     kb?.on('keydown-TWO', this.onKey2, this);
     kb?.on('keydown-THREE', this.onKey3, this);
+    kb?.on('keydown-FOUR', this.onKey4, this);
     kb?.on('keydown-R', this.onKeyR, this);
+    kb?.on('keydown-M', this.onKeyM, this);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       kb?.off('keydown-ONE', this.onKey1, this);
       kb?.off('keydown-TWO', this.onKey2, this);
       kb?.off('keydown-THREE', this.onKey3, this);
+      kb?.off('keydown-FOUR', this.onKey4, this);
       kb?.off('keydown-R', this.onKeyR, this);
+      kb?.off('keydown-M', this.onKeyM, this);
     });
   }
 
@@ -52,8 +58,14 @@ export class LevelUpScene extends Phaser.Scene {
   private onKey3(): void {
     this.pickChoice(2);
   }
+  private onKey4(): void {
+    this.pickChoice(3);
+  }
   private onKeyR(): void {
     this.handleReroll();
+  }
+  private onKeyM(): void {
+    audioSystem.toggleMute();
   }
 
   private renderOverlay(): void {
@@ -84,8 +96,9 @@ export class LevelUpScene extends Phaser.Scene {
       this.playerState.pendingLevelUps > 1
         ? `   (${this.playerState.pendingLevelUps} upgrades queued)`
         : '';
+    const keysHint = this.choices.length > 3 ? '1 / 2 / 3 / 4' : '1 / 2 / 3';
     const subtitle = this.add
-      .text(cx, Math.max(92, cy - 134), `Choose 1 upgrade: click a card or press 1 / 2 / 3${pendingNote}`, {
+      .text(cx, Math.max(92, cy - 134), `Choose 1 upgrade: click a card or press ${keysHint}${pendingNote}`, {
         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
         fontSize: '14px',
         color: '#b5d9ca',
@@ -93,24 +106,29 @@ export class LevelUpScene extends Phaser.Scene {
       .setOrigin(0.5);
     items.push(subtitle);
 
-    const cardW = Math.min(250, Math.floor((width - 96) / 3));
-    const cardH = 196;
-    const gap = 20;
-    const totalW = cardW * this.choices.length + gap * (this.choices.length - 1);
+    const cardCount = this.choices.length;
+    const gap = cardCount > 3 ? 16 : 20;
+    const maxCardW = cardCount > 3 ? 236 : 250;
+    const cardW = Math.min(maxCardW, Math.floor((width - 72 - gap * (cardCount - 1)) / cardCount));
+    const cardH = 204;
+    const totalW = cardW * cardCount + gap * (cardCount - 1);
     const startX = cx - totalW * 0.5 + cardW * 0.5;
     const cardY = cy + 6;
 
     this.choices.forEach((choice, idx) => {
       const x = startX + idx * (cardW + gap);
+      const isGold = Boolean(choice.isGold);
       const hexColor = `#${choice.accentColor.toString(16).padStart(6, '0')}`;
+      const baseFill = isGold ? 0x2b2310 : 0x132226;
+      const hoverFill = isGold ? 0x3e3214 : 0x1c343a;
 
       const bg = this.add
-        .rectangle(x, cardY, cardW, cardH, 0x132226, 0.98)
-        .setStrokeStyle(3, choice.accentColor)
+        .rectangle(x, cardY, cardW, cardH, baseFill, 0.98)
+        .setStrokeStyle(isGold ? 4 : 3, choice.accentColor)
         .setInteractive({ useHandCursor: true });
 
-      bg.on('pointerover', () => bg.setFillStyle(0x1c343a));
-      bg.on('pointerout', () => bg.setFillStyle(0x132226));
+      bg.on('pointerover', () => bg.setFillStyle(hoverFill));
+      bg.on('pointerout', () => bg.setFillStyle(baseFill));
       bg.on('pointerdown', () => this.pickChoice(idx));
 
       const keyBadge = this.add
@@ -121,6 +139,18 @@ export class LevelUpScene extends Phaser.Scene {
           color: hexColor,
         })
         .setOrigin(0, 0);
+
+      if (isGold) {
+        const evoTag = this.add
+          .text(x + cardW * 0.5 - 12, cardY - cardH * 0.5 + 12, '★ GOLD', {
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+            fontSize: '11px',
+            fontStyle: 'bold',
+            color: '#ffe878',
+          })
+          .setOrigin(1, 0);
+        items.push(evoTag);
+      }
 
       if (choice.iconKey) {
         const icon = this.add.image(x, cardY - 64, choice.iconKey).setScale(1.1);
@@ -190,6 +220,7 @@ export class LevelUpScene extends Phaser.Scene {
 
   private handleReroll(): void {
     if (this.rerollUsed) return;
+    audioSystem.playUiClick();
     this.rerollUsed = true;
     this.choices = this.playerState.rollUpgradeChoices(3);
     this.renderOverlay();
@@ -198,6 +229,12 @@ export class LevelUpScene extends Phaser.Scene {
   private pickChoice(index: number): void {
     const choice = this.choices[index];
     if (!choice) return;
+
+    if (choice.kind === 'evolution') {
+      audioSystem.playEvolution();
+    } else {
+      audioSystem.playUiClick();
+    }
 
     this.playerState.applyChoice(choice);
     this.playerState.pendingLevelUps = Math.max(0, this.playerState.pendingLevelUps - 1);

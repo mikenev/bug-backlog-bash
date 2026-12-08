@@ -509,6 +509,98 @@ export class BootScene extends Phaser.Scene {
         tex.refresh();
       }
     }
+
+    // 4. The Release Blocker (final boss at 8:00 — huge crimson/gold armored monolith bug)
+    {
+      const tex = this.textures.createCanvas('boss_release_blocker', 98, 98);
+      if (tex) {
+        const ctx = tex.getContext();
+        // Danger halo
+        ctx.fillStyle = 'rgba(255, 59, 92, 0.24)';
+        ctx.beginPath();
+        ctx.arc(49, 49, 46, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Outer warning ring
+        ctx.strokeStyle = '#ffd54a';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(49, 49, 42, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Armored octagon carapace
+        ctx.fillStyle = '#8f1b2e';
+        ctx.strokeStyle = '#090d0e';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(30, 12);
+        ctx.lineTo(68, 12);
+        ctx.lineTo(86, 30);
+        ctx.lineTo(86, 62);
+        ctx.lineTo(68, 80);
+        ctx.lineTo(30, 80);
+        ctx.lineTo(12, 62);
+        ctx.lineTo(12, 30);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner hazard stripe visor
+        ctx.fillStyle = '#1b0b10';
+        ctx.fillRect(22, 28, 54, 20);
+        ctx.strokeStyle = '#ff4c5b';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(22, 28, 54, 20);
+
+        // Glowing crimson-gold eyes
+        ctx.fillStyle = '#ffe27a';
+        ctx.beginPath();
+        ctx.arc(36, 38, 6, 0, Math.PI * 2);
+        ctx.arc(62, 38, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ff2a4b';
+        ctx.beginPath();
+        ctx.arc(36, 38, 3, 0, Math.PI * 2);
+        ctx.arc(62, 38, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Gold crown bolts
+        ctx.fillStyle = '#ffd54a';
+        ctx.fillRect(28, 15, 8, 6);
+        ctx.fillRect(45, 13, 8, 8);
+        ctx.fillRect(62, 15, 8, 6);
+
+        this.drawTag(ctx, 49, 60, 62, 16, 'BLOCKER', '#ffd54a', '#fff0a6');
+        tex.refresh();
+      }
+    }
+
+    // Release Blocker Phase 3 error-message projectile
+    {
+      const tex = this.textures.createCanvas('proj_error_msg', 24, 24);
+      if (tex) {
+        const ctx = tex.getContext();
+        ctx.fillStyle = 'rgba(255, 64, 86, 0.35)';
+        ctx.beginPath();
+        ctx.arc(12, 12, 11, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ff3b5c';
+        ctx.strokeStyle = '#090d0e';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(3, 4, 18, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff5d6';
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('!', 12, 13);
+        tex.refresh();
+      }
+    }
   }
 
   private generateWeaponTextures(): void {
@@ -556,6 +648,24 @@ export class BootScene extends Phaser.Scene {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
         ctx.beginPath();
         ctx.arc(11, 11, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        tex.refresh();
+      }
+    }
+
+    // Masterpiece evolution paint trail splat (white base for tinting)
+    {
+      const tex = this.textures.createCanvas('proj_paint_trail', 36, 36);
+      if (tex) {
+        const ctx = tex.getContext();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.beginPath();
+        ctx.arc(18, 18, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        ctx.arc(15, 16, 7, 0, Math.PI * 2);
+        ctx.arc(23, 21, 5, 0, Math.PI * 2);
         ctx.fill();
         tex.refresh();
       }
@@ -679,6 +789,45 @@ export class BootScene extends Phaser.Scene {
     makeIcon('icon_passive_standup_notes', '#f7e06e', 'CD');
     makeIcon('icon_passive_rubber_duck', '#ffd24c', 'RD');
     makeIcon('icon_passive_energy_drink', '#7bff80', 'ED');
+
+    // Sound on/off HUD icons
+    const makeSpeaker = (key: string, muted: boolean) => {
+      const tex = this.textures.createCanvas(key, 26, 26);
+      if (!tex) return;
+      const ctx = tex.getContext();
+      ctx.fillStyle = muted ? '#7e9491' : '#6ef7b2';
+      ctx.beginPath();
+      ctx.moveTo(4, 10);
+      ctx.lineTo(9, 10);
+      ctx.lineTo(14, 5);
+      ctx.lineTo(14, 21);
+      ctx.lineTo(9, 16);
+      ctx.lineTo(4, 16);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = muted ? '#ff6b78' : '#6ef7b2';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      if (muted) {
+        ctx.beginPath();
+        ctx.moveTo(17, 9);
+        ctx.lineTo(23, 17);
+        ctx.moveTo(23, 9);
+        ctx.lineTo(17, 17);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(14, 13, 5, -0.35 * Math.PI, 0.35 * Math.PI);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(14, 13, 8.5, -0.35 * Math.PI, 0.35 * Math.PI);
+        ctx.stroke();
+      }
+      tex.refresh();
+    };
+    makeSpeaker('icon_sound_on', false);
+    makeSpeaker('icon_sound_off', true);
   }
 
   private generateDecorTextures(): void {
@@ -697,6 +846,15 @@ export class BootScene extends Phaser.Scene {
 
     desk.fillStyle(0x28383f, 1);
     desk.fillRect(34, 34, 48, 14);
+    // Tiny glowing code lines on monitors & coffee mug
+    desk.fillStyle(0x56f09f, 0.7);
+    desk.fillRect(18, 14, 22, 2);
+    desk.fillRect(18, 18, 15, 2);
+    desk.fillStyle(0x5cc8ff, 0.7);
+    desk.fillRect(68, 14, 26, 2);
+    desk.fillRect(68, 18, 18, 2);
+    desk.fillStyle(0xe6a15c, 0.9);
+    desk.fillCircle(102, 40, 5);
     desk.generateTexture('deco_desk', 120, 60);
     desk.destroy();
 
@@ -715,6 +873,29 @@ export class BootScene extends Phaser.Scene {
     }
     wall.generateTexture('deco_sticky_wall', 110, 40);
     wall.destroy();
+
+    // Studio QA Monitor Rack / Blueprint Terminal
+    const rack = this.make.graphics({ x: 0, y: 0 });
+    rack.fillStyle(0x142024, 1);
+    rack.lineStyle(2, 0x2d4d47, 1);
+    rack.fillRoundedRect(2, 2, 76, 52, 6);
+    rack.strokeRoundedRect(2, 2, 76, 52, 6);
+    rack.fillStyle(0x0b1718, 1);
+    rack.fillRect(8, 8, 64, 24);
+    rack.lineStyle(1, 0x458070, 0.9);
+    rack.strokeRect(8, 8, 64, 24);
+    rack.fillStyle(0x6ef7b2, 0.8);
+    rack.fillRect(13, 14, 30, 2);
+    rack.fillStyle(0xffd54a, 0.8);
+    rack.fillRect(13, 20, 44, 2);
+    rack.fillStyle(0xff5e6c, 0.85);
+    rack.fillCircle(16, 42, 3);
+    rack.fillStyle(0x6ef7b2, 0.85);
+    rack.fillCircle(28, 42, 3);
+    rack.fillStyle(0x5cc8ff, 0.85);
+    rack.fillCircle(40, 42, 3);
+    rack.generateTexture('deco_monitor_rack', 80, 56);
+    rack.destroy();
   }
 
   private generateJoystickTextures(): void {

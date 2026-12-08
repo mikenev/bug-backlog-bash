@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
-import { BOSSES, MINI_BOSS_SCHEDULE, type BossDef, type BossKind } from '../data/bosses';
+import { BOSSES, BOSS_SCHEDULE, type BossDef, type BossKind } from '../data/bosses';
 import { ENEMIES, type EnemyKind } from '../data/enemies';
-import { ARENA_HEIGHT, ARENA_WIDTH } from '../data/player';
+import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_BASE_STATS } from '../data/player';
 import { getSpawnRateForTime, pickEnemyKindForTime } from '../data/waves';
 import { SpatialHash, type SpatialItem } from './SpatialHash';
 
@@ -9,7 +9,9 @@ export interface EnemyEntity extends SpatialItem {
   id: number;
   kind: EnemyKind;
   isBoss: boolean;
+  isFinalBoss: boolean;
   bossKind: BossKind | null;
+  bossStage: number;
   displayName: string;
   hp: number;
   maxHp: number;
@@ -17,6 +19,7 @@ export interface EnemyEntity extends SpatialItem {
   contactDamage: number;
   xpDrop: number;
   hitFlashTimer: number;
+  stunTimer: number;
   // AI state
   aiTimer: number;
   aiPhase: number;
@@ -39,20 +42,38 @@ interface LeakPuddle {
   sprite: Phaser.GameObjects.Image;
 }
 
+interface EnemyProjectile {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  life: number;
+  sprite: Phaser.GameObjects.Image;
+}
+
 const RECYCLE_DISTANCE = 1400;
 const RECYCLE_DIST_SQ = RECYCLE_DISTANCE * RECYCLE_DISTANCE;
 const SPAWN_RING_PADDING = 50;
 const HIT_FLASH_DURATION = 0.06;
-const MAX_BOSS_POOL = 6;
+const MAX_BOSS_POOL = 12;
 const MAX_PUDDLES = 24;
 const PUDDLE_RADIUS = 46;
 const PUDDLE_DURATION = 7.0;
+const MAX_ENEMY_PROJECTILES = 96;
+const ERROR_PROJ_SPEED = 215;
+const ERROR_PROJ_DAMAGE = 10;
+const ERROR_PROJ_RADIUS = 10;
+const ERROR_PROJ_LIFE = 4.5;
 
 export class EnemySystem {
   private readonly scene: Phaser.Scene;
   private readonly pool: EnemyEntity[] = [];
   private readonly activeList: EnemyEntity[] = [];
   private readonly puddles: LeakPuddle[] = [];
+  private readonly enemyProjectiles: EnemyProjectile[] = [];
   private readonly spatialHash = new SpatialHash<EnemyEntity>(96);
   private readonly bossGraphics: Phaser.GameObjects.Graphics;
   private readonly maxEnemies: number;
@@ -77,7 +98,9 @@ export class EnemySystem {
         id: 0,
         kind: 'null_pointer',
         isBoss: false,
+        isFinalBoss: false,
         bossKind: null,
+        bossStage: 1,
         displayName: 'Null Pointer',
         x: -9999,
         y: -9999,
@@ -88,6 +111,7 @@ export class EnemySystem {
         contactDamage: 8,
         xpDrop: 1,
         hitFlashTimer: 0,
+        stunTimer: 0,
         aiTimer: 0,
         aiPhase: 0,
         aiDir: 1,
@@ -116,6 +140,24 @@ export class EnemySystem {
         sprite,
       });
     }
+
+    for (let i = 0; i < MAX_ENEMY_PROJECTILES; i++) {
+      const sprite = scene.add.image(-9999, -9999, 'proj_error_msg');
+      sprite.setVisible(false);
+      sprite.setActive(false);
+      sprite.setDepth(17);
+      this.enemyProjectiles.push({
+        active: false,
+        x: -9999,
+        y: -9999,
+        vx: 0,
+        vy: 0,
+        radius: ERROR_PROJ_RADIUS,
+        damage: ERROR_PROJ_DAMAGE,
+        life: 0,
+        sprite,
+      });
+    }
   }
 
   get count(): number {
@@ -138,6 +180,12 @@ export class EnemySystem {
   }
 
   getActiveBoss(): EnemyEntity | null {
+    // Prioritize final boss if active so the boss bar always tracks The Release Blocker
+    for (let i = this.activeList.length - 1; i >= 0; i--) {
+      if (this.activeList[i].isFinalBoss && this.activeList[i].active) {
+        return this.activeList[i];
+      }
+    }
     for (let i = this.activeList.length - 1; i >= 0; i--) {
       if (this.activeList[i].isBoss && this.activeList[i].active) {
         return this.activeList[i];
@@ -207,7 +255,9 @@ export class EnemySystem {
     entity.id = this.nextId++;
     entity.kind = kind;
     entity.isBoss = false;
+    entity.isFinalBoss = false;
     entity.bossKind = null;
+    entity.bossStage = 1;
     entity.displayName = def.name;
     entity.x = pos.x;
     entity.y = pos.y;
@@ -218,6 +268,7 @@ export class EnemySystem {
     entity.contactDamage = def.contactDamage;
     entity.xpDrop = def.xpDrop;
     entity.hitFlashTimer = 0;
+    entity.stunTimer = 0;
     entity.aiTimer = kind === 'race_condition' ? 0.8 : 0;
     entity.aiPhase = Math.random() * Math.PI * 2;
     entity.aiDir = Math.random() < 0.5 ? 1 : -1;
@@ -240,28 +291,39 @@ export class EnemySystem {
     bossKind: BossKind,
     playerX: number,
     playerY: number,
-    onBossSpawned?: (def: BossDef) => void
+    onBossSpawned?: (def: BossDef) => void,
+    options?: { hpOverride?: number; atPos?: { x: number; y: number }; silent?: boolean }
   ): EnemyEntity | null {
     const entity = this.getFreeEntity();
     if (!entity) return null;
 
     const def = BOSSES[bossKind];
-    const pos = this.pickSpawnPosition(playerX, playerY);
+    const pos = options?.atPos
+      ? {
+          x: Phaser.Math.Clamp(options.atPos.x, 40, ARENA_WIDTH - 40),
+          y: Phaser.Math.Clamp(options.atPos.y, 40, ARENA_HEIGHT - 40),
+        }
+      : this.pickSpawnPosition(playerX, playerY);
+
+    const hp = options?.hpOverride ?? def.hp;
 
     entity.id = this.nextId++;
     entity.kind = 'null_pointer';
     entity.isBoss = true;
+    entity.isFinalBoss = Boolean(def.isFinalBoss);
     entity.bossKind = bossKind;
-    entity.displayName = def.name;
+    entity.bossStage = 1;
+    entity.displayName = options?.hpOverride ? `${def.name} Copy` : def.name;
     entity.x = pos.x;
     entity.y = pos.y;
     entity.radius = def.radius;
-    entity.hp = def.hp;
-    entity.maxHp = def.hp;
+    entity.hp = hp;
+    entity.maxHp = hp;
     entity.speed = def.speed;
     entity.contactDamage = def.contactDamage;
-    entity.xpDrop = def.xpDrop;
+    entity.xpDrop = options?.hpOverride ? 5 : def.xpDrop;
     entity.hitFlashTimer = 0;
+    entity.stunTimer = 0;
     entity.aiPhase = Math.atan2(pos.y - playerY, pos.x - playerX);
     entity.aiDir = 1;
     entity.chargeVx = 0;
@@ -274,6 +336,8 @@ export class EnemySystem {
       entity.aiTimer = 2.0; // first puddle after 2s, then every 3s
     } else if (bossKind === 'infinite_loop') {
       entity.aiTimer = 3.5; // first summon soon, then every 5s
+    } else if (bossKind === 'release_blocker') {
+      entity.aiTimer = 2.0; // phase 3 ring fire timer
     } else {
       entity.chargeState = 'pause';
       entity.aiTimer = 1.2; // brief pause before first telegraph
@@ -281,25 +345,56 @@ export class EnemySystem {
 
     entity.sprite.setTexture(def.textureKey);
     entity.sprite.clearTint();
-    entity.sprite.setScale(1);
-    entity.sprite.setDepth(13);
+    entity.sprite.setScale(options?.hpOverride ? 0.82 : 1);
+    entity.sprite.setDepth(def.isFinalBoss ? 14 : 13);
     entity.sprite.setPosition(pos.x, pos.y);
     entity.sprite.setVisible(true);
     entity.sprite.setActive(true);
 
     this.activeList.push(entity);
-    onBossSpawned?.(def);
+    if (!options?.silent) {
+      onBossSpawned?.(def);
+    }
     return entity;
   }
 
   spawnNextBossForQA(
     playerX: number,
     playerY: number,
-    onBossSpawned?: (def: BossDef) => void
+    onBossSpawned?: (def: BossDef) => void,
+    explicitKind?: BossKind
   ): EnemyEntity | null {
-    const bossKind = MINI_BOSS_SCHEDULE[this.qaBossIndex % MINI_BOSS_SCHEDULE.length];
-    this.qaBossIndex += 1;
+    const bossKind = explicitKind ?? BOSS_SCHEDULE[this.qaBossIndex % BOSS_SCHEDULE.length];
+    if (!explicitKind) {
+      this.qaBossIndex += 1;
+    }
     return this.spawnBoss(bossKind, playerX, playerY, onBossSpawned);
+  }
+
+  private spawnErrorRing(x: number, y: number, count: number, angleOffset: number): void {
+    for (let k = 0; k < count; k++) {
+      let slot: EnemyProjectile | null = null;
+      for (let i = 0; i < this.enemyProjectiles.length; i++) {
+        if (!this.enemyProjectiles[i].active) {
+          slot = this.enemyProjectiles[i];
+          break;
+        }
+      }
+      if (!slot) break;
+
+      const angle = angleOffset + (k * Math.PI * 2) / count;
+      slot.active = true;
+      slot.x = x;
+      slot.y = y;
+      slot.vx = Math.cos(angle) * ERROR_PROJ_SPEED;
+      slot.vy = Math.sin(angle) * ERROR_PROJ_SPEED;
+      slot.radius = ERROR_PROJ_RADIUS;
+      slot.damage = ERROR_PROJ_DAMAGE;
+      slot.life = ERROR_PROJ_LIFE;
+      slot.sprite.setPosition(x, y);
+      slot.sprite.setVisible(true);
+      slot.sprite.setActive(true);
+    }
   }
 
   private spawnPuddle(x: number, y: number): void {
@@ -349,11 +444,13 @@ export class EnemySystem {
     elapsedSeconds: number,
     playerX: number,
     playerY: number,
-    onBossSpawned?: (def: BossDef) => void
+    onBossSpawned?: (def: BossDef) => void,
+    onBossPhaseChange?: (boss: EnemyEntity, phase: number) => void,
+    onPlayerHitByProjectile?: (damage: number) => void
   ): void {
-    // 1. Check scheduled mini-bosses (2:00, 4:00, 6:00)
-    for (let i = 0; i < MINI_BOSS_SCHEDULE.length; i++) {
-      const bKind = MINI_BOSS_SCHEDULE[i];
+    // 1. Check scheduled bosses (2:00, 4:00, 6:00, 8:00 Release Blocker)
+    for (let i = 0; i < BOSS_SCHEDULE.length; i++) {
+      const bKind = BOSS_SCHEDULE[i];
       if (
         !this.spawnedScheduledBosses.has(bKind) &&
         elapsedSeconds >= BOSSES[bKind].appearTimeSeconds
@@ -388,7 +485,39 @@ export class EnemySystem {
       }
     }
 
-    // 4. Move enemies & bosses, draw telegraphs, rebuild spatial hash
+    // 4. Update enemy projectiles (Release Blocker Phase 3 error rings)
+    const playerHitR = PLAYER_BASE_STATS.hitboxRadius;
+    for (let i = 0; i < this.enemyProjectiles.length; i++) {
+      const ep = this.enemyProjectiles[i];
+      if (!ep.active) continue;
+      ep.x += ep.vx * dt;
+      ep.y += ep.vy * dt;
+      ep.life -= dt;
+      if (
+        ep.life <= 0 ||
+        ep.x < -40 ||
+        ep.x > ARENA_WIDTH + 40 ||
+        ep.y < -40 ||
+        ep.y > ARENA_HEIGHT + 40
+      ) {
+        ep.active = false;
+        ep.sprite.setVisible(false);
+        ep.sprite.setActive(false);
+        continue;
+      }
+      ep.sprite.setPosition(ep.x, ep.y);
+      const dx = playerX - ep.x;
+      const dy = playerY - ep.y;
+      const r = ep.radius + playerHitR;
+      if (dx * dx + dy * dy <= r * r) {
+        ep.active = false;
+        ep.sprite.setVisible(false);
+        ep.sprite.setActive(false);
+        onPlayerHitByProjectile?.(ep.damage);
+      }
+    }
+
+    // 5. Move enemies & bosses, draw telegraphs, rebuild spatial hash
     this.bossGraphics.clear();
     this.spatialHash.clear();
 
@@ -396,8 +525,10 @@ export class EnemySystem {
       const e = this.activeList[i];
       if (!e.active) continue;
 
-      if (e.isBoss) {
-        this.updateBossBehavior(e, dt, playerX, playerY);
+      if (e.stunTimer > 0) {
+        e.stunTimer = Math.max(0, e.stunTimer - dt);
+      } else if (e.isBoss) {
+        this.updateBossBehavior(e, dt, playerX, playerY, onBossPhaseChange);
       } else {
         this.updateRegularEnemyBehavior(e, dt, playerX, playerY);
       }
@@ -406,8 +537,16 @@ export class EnemySystem {
         e.hitFlashTimer -= dt;
         if (e.hitFlashTimer <= 0) {
           e.hitFlashTimer = 0;
-          e.sprite.clearTint();
+          if (e.stunTimer > 0) {
+            e.sprite.setTint(0x9be8ff);
+          } else {
+            e.sprite.clearTint();
+          }
         }
+      } else if (e.stunTimer > 0) {
+        e.sprite.setTint(0x9be8ff);
+      } else if (e.sprite.isTinted) {
+        e.sprite.clearTint();
       }
 
       e.sprite.setPosition(e.x, e.y);
@@ -470,11 +609,61 @@ export class EnemySystem {
     e: EnemyEntity,
     dt: number,
     playerX: number,
-    playerY: number
+    playerY: number,
+    onBossPhaseChange?: (boss: EnemyEntity, phase: number) => void
   ): void {
     const dx = playerX - e.x;
     const dy = playerY - e.y;
     const dist = Math.hypot(dx, dy);
+
+    if (e.bossKind === 'release_blocker') {
+      // Three phases at 100% / 66% / 33% HP
+      const hpRatio = e.hp / e.maxHp;
+      if (e.bossStage < 2 && hpRatio <= 0.66) {
+        e.bossStage = 2;
+        // Phase 2: summon Mini-boss Memory Leak copies (300 HP each)
+        this.spawnBoss('memory_leak', playerX, playerY, undefined, {
+          hpOverride: 300,
+          atPos: { x: e.x - 75, y: e.y + 45 },
+          silent: true,
+        });
+        this.spawnBoss('memory_leak', playerX, playerY, undefined, {
+          hpOverride: 300,
+          atPos: { x: e.x + 75, y: e.y - 45 },
+          silent: true,
+        });
+        onBossPhaseChange?.(e, 2);
+      }
+      if (e.bossStage < 3 && hpRatio <= 0.33) {
+        e.bossStage = 3;
+        e.aiTimer = 0.6; // fire first error ring quickly
+        onBossPhaseChange?.(e, 3);
+      }
+
+      // Pulsing danger aura reflecting current phase
+      e.aiPhase += dt * (2.5 + e.bossStage);
+      const auraColor = e.bossStage === 3 ? 0xff2a4b : e.bossStage === 2 ? 0xff9e3d : 0xff5e6c;
+      const pulseR = e.radius + 10 + Math.sin(e.aiPhase) * 6;
+      this.bossGraphics.lineStyle(3, auraColor, 0.55);
+      this.bossGraphics.strokeCircle(e.x, e.y, pulseR);
+
+      // Chase speed scales slightly across phases
+      const phaseSpeed = e.speed * (1 + (e.bossStage - 1) * 0.14);
+      if (dist > 1) {
+        e.x = Phaser.Math.Clamp(e.x + (dx / dist) * phaseSpeed * dt, 44, ARENA_WIDTH - 44);
+        e.y = Phaser.Math.Clamp(e.y + (dy / dist) * phaseSpeed * dt, 44, ARENA_HEIGHT - 44);
+      }
+
+      // Phase 3: fire rings of 12 error-message projectiles (10 damage) every 2s
+      if (e.bossStage >= 3) {
+        e.aiTimer -= dt;
+        if (e.aiTimer <= 0) {
+          e.aiTimer = 2.0;
+          this.spawnErrorRing(e.x, e.y, 12, e.aiPhase * 0.3);
+        }
+      }
+      return;
+    }
 
     if (e.bossKind === 'memory_leak') {
       // Slow straight chase; drops slowing puddle every 3s
@@ -579,6 +768,12 @@ export class EnemySystem {
     enemy.sprite.setPosition(enemy.x, enemy.y);
   }
 
+  applyStun(enemy: EnemyEntity, duration: number): void {
+    if (!enemy.active || duration <= 0) return;
+    const effective = enemy.isBoss ? duration * 0.35 : duration;
+    enemy.stunTimer = Math.max(enemy.stunTimer, effective);
+  }
+
   damageEnemy(
     enemy: EnemyEntity,
     amount: number,
@@ -608,6 +803,7 @@ export class EnemySystem {
   private deactivateEnemy(enemy: EnemyEntity): void {
     enemy.active = false;
     enemy.hitFlashTimer = 0;
+    enemy.stunTimer = 0;
     enemy.sprite.clearTint();
     enemy.sprite.setVisible(false);
     enemy.sprite.setActive(false);
@@ -647,6 +843,14 @@ export class EnemySystem {
   }
 
   killAll(onKilled: (enemy: EnemyEntity) => void): void {
+    for (let i = 0; i < this.enemyProjectiles.length; i++) {
+      const ep = this.enemyProjectiles[i];
+      if (ep.active) {
+        ep.active = false;
+        ep.sprite.setVisible(false);
+        ep.sprite.setActive(false);
+      }
+    }
     while (this.activeList.length > 0) {
       const enemy = this.activeList[this.activeList.length - 1];
       this.deactivateEnemy(enemy);
